@@ -15,9 +15,30 @@
 
   function sendBg(message) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage(message, (res) => {
-        resolve(res || { ok: false, error: "Background worker unavailable." });
-      });
+      if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.id) {
+        resolve({
+          ok: false,
+          error: "Extension was updated — please refresh this Flipkart tab (F5).",
+        });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage(message, (res) => {
+          if (chrome.runtime.lastError) {
+            resolve({
+              ok: false,
+              error: chrome.runtime.lastError.message || "Extension connection error.",
+            });
+            return;
+          }
+          resolve(res || { ok: false, error: "Background worker unavailable." });
+        });
+      } catch {
+        resolve({
+          ok: false,
+          error: "Extension was updated — please refresh this Flipkart tab (F5).",
+        });
+      }
     });
   }
 
@@ -196,7 +217,8 @@
 
   // Floating Quick-Bar on Flipkart Seller Hub (Save by Name + Reuse by Name/ID)
   function mountQuickBar() {
-    if (document.getElementById("fliplist-shadow-host")) return;
+    const existingHost = document.getElementById("fliplist-shadow-host");
+    if (existingHost) existingHost.remove();
 
     const host = document.createElement("div");
     host.id = "fliplist-shadow-host";
@@ -361,57 +383,64 @@
     });
 
     shadow.getElementById("btn-capture").addEventListener("click", async () => {
-      const auth = await sendBg({ type: "AUTH_STATUS" });
-      if (!auth || !auth.authenticated) {
-        setStatus("Click the FlipList extension icon to sign in first.", "err");
-        return;
+      try {
+        const auth = await sendBg({ type: "AUTH_STATUS" });
+        if (!auth || !auth.authenticated) {
+          setStatus(
+            auth?.error || "Click the FlipList extension icon to sign in first.",
+            "err"
+          );
+          return;
+        }
+
+        setStatus("Scanning all tabs (Images, Price/Stock, Descriptions)...", "ok");
+        const captured = await Engine.captureAllFlipkartTabs(
+          document,
+          window.location.href
+        );
+
+        if (!captured.fields.length && !(captured.flipkartMeta?.images?.length)) {
+          setStatus("No visible fields found. Open Step 3 (Add Product Details) first.", "err");
+          return;
+        }
+
+        const typedName = saveNameInput.value.trim();
+        const autoName =
+          typedName ||
+          captured.summary.product_title ||
+          `${captured.flipkartMeta.vertical_name || "Flipkart"} - ${
+            captured.flipkartMeta.brand || new Date().toLocaleDateString()
+          }`;
+
+        const saveRes = await sendBg({
+          type: "SAVE_TEMPLATE",
+          payload: {
+            name: autoName,
+            seller_account_id: auth.activeAccountId || null,
+            category: captured.flipkartMeta.vertical_name || captured.summary.category || "",
+            brand: captured.flipkartMeta.brand || captured.summary.brand || "",
+            source_url: window.location.href,
+            fields: captured.fields,
+            summary: captured.summary,
+          },
+        });
+
+        if (!saveRes.ok) {
+          setStatus(saveRes.error || "Failed to save template.", "err");
+          return;
+        }
+
+        const code = saveRes.template.template_code;
+        inputEl.value = code;
+        saveNameInput.value = "";
+        setStatus(
+          `Saved "${saveRes.template.name}" (${code}, ${captured.fields.length} fields)!`,
+          "ok"
+        );
+        loadSavedList();
+      } catch (err) {
+        setStatus(err instanceof Error ? err.message : "Capture failed.", "err");
       }
-
-      setStatus("Scanning all tabs (Images, Price/Stock, Descriptions)...", "ok");
-      const captured = await Engine.captureAllFlipkartTabs(
-        document,
-        window.location.href
-      );
-
-      if (!captured.fields.length && !(captured.flipkartMeta?.images?.length)) {
-        setStatus("Open Step 3 (Add Product Details) with filled fields first.", "err");
-        return;
-      }
-
-      const typedName = saveNameInput.value.trim();
-      const autoName =
-        typedName ||
-        captured.summary.product_title ||
-        `${captured.flipkartMeta.vertical_name || "Flipkart"} - ${
-          captured.flipkartMeta.brand || new Date().toLocaleDateString()
-        }`;
-
-      const saveRes = await sendBg({
-        type: "SAVE_TEMPLATE",
-        payload: {
-          name: autoName,
-          seller_account_id: auth.activeAccountId || null,
-          category: captured.flipkartMeta.vertical_name || captured.summary.category || "",
-          brand: captured.flipkartMeta.brand || captured.summary.brand || "",
-          source_url: window.location.href,
-          fields: captured.fields,
-          summary: captured.summary,
-        },
-      });
-
-      if (!saveRes.ok) {
-        setStatus(saveRes.error || "Failed to save template.", "err");
-        return;
-      }
-
-      const code = saveRes.template.template_code;
-      inputEl.value = code;
-      saveNameInput.value = "";
-      setStatus(
-        `Saved "${saveRes.template.name}" (${code}, ${captured.fields.length} fields)!`,
-        "ok"
-      );
-      loadSavedList();
     });
 
     shadow.getElementById("btn-log").addEventListener("click", async () => {

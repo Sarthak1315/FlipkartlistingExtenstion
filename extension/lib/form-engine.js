@@ -986,10 +986,32 @@
     };
   }
 
+  async function applyAcrossDocs(rootDoc, fields) {
+    const docs = getAccessibleDocuments(rootDoc);
+    let remaining = fields;
+    let totalMatched = 0;
+    const totalIncluded = (fields || []).filter((f) => f && f.included !== false).length;
+
+    for (const d of docs) {
+      if (!remaining.length) break;
+      const res = await applyTemplateFields(d, remaining);
+      totalMatched += res.matchedCount;
+      remaining = remaining.filter((f) =>
+        res.skippedFields.includes(f.label || f.key)
+      );
+    }
+
+    return {
+      matchedCount: totalMatched,
+      totalIncluded,
+      skippedFields: remaining.map((f) => f.label || f.key),
+    };
+  }
+
   async function applyAllFlipkartTabs(doc, fields) {
     const tabs = findFlipkartSubTabs(doc);
     if (tabs.size === 0) {
-      return applyTemplateFields(doc, fields);
+      return applyAcrossDocs(doc, fields);
     }
 
     const grouped = new Map();
@@ -1006,10 +1028,10 @@
     for (const [tabName, tabFields] of grouped.entries()) {
       const tabEl = tabs.get(tabName);
       if (tabEl) {
-        tabEl.click();
-        await sleep(420);
+        clickTabElement(tabEl);
+        await sleep(450);
       }
-      const res = await applyTemplateFields(doc, tabFields);
+      const res = await applyAcrossDocs(doc, tabFields);
       matchedCount += res.matchedCount;
       totalIncluded += res.totalIncluded;
 
@@ -1020,7 +1042,7 @@
           res.skippedFields.includes(f.label || f.key)
         );
         if (retryFields.length > 0) {
-          const retry = await applyTemplateFields(doc, retryFields);
+          const retry = await applyAcrossDocs(doc, retryFields);
           matchedCount += retry.matchedCount;
           skippedFields.push(...retry.skippedFields);
           continue;

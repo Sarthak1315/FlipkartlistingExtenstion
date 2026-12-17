@@ -296,3 +296,18 @@ test("parseFlipkartUrl and detectFlipkartStep detect Vertical, Brand, and Detail
   assert.equal(step3.parsed.brand, "Inthera");
 });
 
+test("extractSummary falls back to Model Name or Brand + Vertical when Product Title input is absent", () => {
+  const fromModel = FormEngine.extractSummary(
+    [{ label: "Model Name", key: "model_name", value: "sada" }],
+    { brand: "Inthera", vertical_name: "Moisturizer Cream" }
+  );
+  assert.equal(fromModel.product_title, "sada");
+
+  const fromMeta = FormEngine.extractSummary([], {
+    brand: "Inthera",
+    vertical_name: "Moisturizer Cream",
+  });
+  assert.equal(fromMeta.product_title, "Inthera Moisturizer Cream");
+});
+
+
