@@ -73,10 +73,43 @@
     return false;
   }
 
+  function getAccessibleDocuments(rootDoc) {
+    const docs = [];
+    const seen = new Set();
+    function visit(d) {
+      if (!d || seen.has(d)) return;
+      seen.add(d);
+      docs.push(d);
+      try {
+        const frames = d.querySelectorAll ? Array.from(d.querySelectorAll("iframe")) : [];
+        for (const frame of frames) {
+          try {
+            if (frame.contentDocument) visit(frame.contentDocument);
+          } catch {
+            // Ignore cross-origin iframe
+          }
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    visit(rootDoc);
+    return docs;
+  }
+
   function isElementVisible(el, doc) {
     if (!el || el.disabled) return false;
     if (el.closest && el.closest("#fliplist-shadow-host")) return false;
-    if (el.closest && el.closest("header, nav")) return false;
+    if (el.closest && el.closest("nav") && !el.closest("form")) return false;
+    const ph = (el.placeholder || "").toLowerCase();
+    if (
+      ph.startsWith("search fsn") ||
+      ph.startsWith("search lid") ||
+      ph.startsWith("search rate card") ||
+      ph.startsWith("search profit")
+    ) {
+      return false;
+    }
     const win = doc && doc.defaultView ? doc.defaultView : null;
     if (win && typeof win.getComputedStyle === "function") {
       const style = win.getComputedStyle(el);
@@ -452,8 +485,15 @@
       return "";
     };
 
+    const fallbackTitle = [flipkartMeta.brand, flipkartMeta.vertical_name]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+
     return {
-      product_title: find([/\bproduct\s*title\b/, /\btitle\b/, /\bproduct\s*name\b/]),
+      product_title:
+        find([/\bproduct\s*title\b/, /\btitle\b/, /\bproduct\s*name\b/, /\bmodel\s*name\b/]) ||
+        fallbackTitle,
       sku: find([/\bseller\s*sku\b/, /\bsku\s*id\b/, /\bsku\b/]),
       brand: flipkartMeta.brand || find([/\bbrand\b/]),
       category: flipkartMeta.vertical_name || find([/\bvertical\b/, /\bcategory\b/]),
@@ -486,26 +526,27 @@
     };
   }
 
-  function findFlipkartSubTabs(doc) {
+  function findFlipkartSubTabs(rootDoc) {
     const found = new Map();
-    const candidates = Array.from(
-      doc.querySelectorAll("button, [role='tab'], a, div, span")
-    );
-    for (const el of candidates) {
-      if (!isElementVisible(el, doc)) continue;
-      if (el.children && el.children.length > 3) continue;
-      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-      if (!txt || txt.length > 75) continue;
-      for (const def of FLIPKART_TAB_DEFS) {
-        if (def.pattern.test(txt)) {
-          if (!found.has(def.canonical)) {
-            found.set(def.canonical, el);
-          } else {
-            // Prefer deeper/more specific clickable element
-            const prev = found.get(def.canonical);
-            if (prev.contains(el)) found.set(def.canonical, el);
+    for (const doc of getAccessibleDocuments(rootDoc)) {
+      const candidates = Array.from(
+        doc.querySelectorAll("button, [role='tab'], a, div, span")
+      );
+      for (const el of candidates) {
+        if (!isElementVisible(el, doc)) continue;
+        if (el.children && el.children.length > 3) continue;
+        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt || txt.length > 75) continue;
+        for (const def of FLIPKART_TAB_DEFS) {
+          if (def.pattern.test(txt)) {
+            if (!found.has(def.canonical)) {
+              found.set(def.canonical, el);
+            } else {
+              const prev = found.get(def.canonical);
+              if (prev.contains(el)) found.set(def.canonical, el);
+            }
+            break;
           }
-          break;
         }
       }
     }
@@ -592,19 +633,35 @@
     return images.slice(0, 9);
   }
 
+  function clickTabElement(tabEl) {
+    if (!tabEl) return;
+    const clickable =
+      (tabEl.closest && tabEl.closest("[role='tab'], button, a")) || tabEl;
+    dispatchClickSequence(clickable);
+    if (clickable !== tabEl) dispatchClickSequence(tabEl);
+  }
+
+  function captureAllAccessibleFields(rootDoc, tabName = "") {
+    const merged = [];
+    for (const d of getAccessibleDocuments(rootDoc)) {
+      merged.push(...captureFormFields(d, tabName));
+    }
+    return merged;
+  }
+
   async function captureAllFlipkartTabs(doc, url) {
     const meta = extractFlipkartMeta(doc, url);
+    const initialFields = captureAllAccessibleFields(doc);
     const tabs = findFlipkartSubTabs(doc);
 
     if (tabs.size === 0) {
-      const fields = captureFormFields(doc);
       const images = captureUploadedImages(doc);
       const fullMeta = { ...meta, images };
       return {
-        fields,
-        summary: extractSummary(fields, fullMeta),
+        fields: initialFields,
+        summary: extractSummary(initialFields, fullMeta),
         flipkartMeta: fullMeta,
-        tabCounts: { Current: fields.length },
+        tabCounts: { Current: initialFields.length },
       };
     }
 
@@ -615,7 +672,7 @@
 
     // 1. Capture uploaded images if Image addition tab exists
     if (tabs.has("Image addition")) {
-      tabs.get("Image addition").click();
+      clickTabElement(tabs.get("Image addition"));
       await sleep(350);
       images = captureUploadedImages(doc);
       tabCounts["Image addition"] = images.length;
@@ -631,12 +688,12 @@
     for (const tabName of detailTabNames) {
       const tabEl = tabs.get(tabName);
       if (!tabEl) continue;
-      tabEl.click();
-      await sleep(420);
-      const captured = captureFormFields(doc, tabName);
+      clickTabElement(tabEl);
+      await sleep(450);
+      const captured = captureAllAccessibleFields(doc, tabName);
       let count = 0;
       for (const f of captured) {
-        const dedupeKey = `${tabName}::${f.key}::${normalizeText(f.label)}`;
+        const dedupeKey = `${tabName}::${f.tag}::${f.key}::${f.cssPath || normalizeText(f.label)}`;
         if (seenKeys.has(dedupeKey)) continue;
         seenKeys.add(dedupeKey);
         allFields.push(f);
@@ -645,10 +702,11 @@
       tabCounts[tabName] = count;
     }
 
+    const finalFields = allFields.length > 0 ? allFields : initialFields;
     const fullMeta = { ...meta, images };
     return {
-      fields: allFields,
-      summary: extractSummary(allFields, fullMeta),
+      fields: finalFields,
+      summary: extractSummary(finalFields, fullMeta),
       flipkartMeta: fullMeta,
       tabCounts,
     };
