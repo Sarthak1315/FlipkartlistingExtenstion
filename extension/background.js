@@ -47,7 +47,6 @@ async function apiRequest(path, options = {}, retried = false) {
     throw new Error("Not signed in. Please sign in first.");
   }
 
-  // Proactive refresh if within 60 seconds of expiry
   if (session.expires_at && Date.now() / 1000 > session.expires_at - 60) {
     const refreshed = await refreshAccessToken();
     if (refreshed) session = refreshed;
@@ -76,6 +75,36 @@ async function apiRequest(path, options = {}, retried = false) {
     throw new Error(json.error || `Request failed (${res.status})`);
   }
   return json;
+}
+
+async function fetchImageDataUrls(images) {
+  const results = [];
+  for (const img of images || []) {
+    if (!img || !img.url) continue;
+    if (img.url.startsWith("data:image")) {
+      results.push({ ...img, dataUrl: img.url });
+      continue;
+    }
+    try {
+      const resp = await fetch(img.url);
+      if (!resp.ok) continue;
+      const blob = await resp.blob();
+      const buffer = await blob.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 1) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const base64 = btoa(binary);
+      results.push({
+        ...img,
+        dataUrl: `data:${blob.type || "image/jpeg"};base64,${base64}`,
+      });
+    } catch {
+      // Skip unreachable image
+    }
+  }
+  return results;
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -127,6 +156,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              identifier: message.email,
               email: message.email,
               password: message.password,
             }),
@@ -213,6 +243,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             body: JSON.stringify(message.payload),
           });
           sendResponse({ ok: true, listing: data.listing });
+          return;
+        }
+
+        case "FETCH_IMAGE_DATA_URLS": {
+          const imageDataUrls = await fetchImageDataUrls(message.images || []);
+          sendResponse({ ok: true, imageDataUrls });
           return;
         }
 

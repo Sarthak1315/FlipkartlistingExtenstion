@@ -8,6 +8,7 @@ export type FieldTag =
 export interface CapturedField {
   key: string;
   label: string;
+  tabName?: string;
   section?: string;
   tag: FieldTag;
   inputType?: string;
@@ -23,11 +24,21 @@ export interface CapturedField {
   included?: boolean;
 }
 
+export interface SavedImageSlot {
+  slotIndex: number;
+  slotLabel: string;
+  url: string;
+}
+
 export interface TemplateSummary {
   sku?: string;
   product_title?: string;
   brand?: string;
   category?: string;
+  vertical?: string;
+  vid?: string;
+  vertical_name?: string;
+  images?: SavedImageSlot[];
   mrp?: number | null;
   selling_price?: number | null;
   stock_qty?: number | null;

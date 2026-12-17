@@ -173,7 +173,7 @@
   async function applyTemplateById(rawId) {
     const id = (rawId || "").trim();
     if (!id) {
-      showBanner("Please enter a Template ID first.", "error");
+      showBanner("Please enter a Template Name or ID first.", "error");
       return;
     }
     hideBanner();
@@ -189,13 +189,14 @@
       const tpl = res.template;
       const fillRes = await sendToActiveTab({
         type: "APPLY_TEMPLATE",
+        template: tpl,
         fields: tpl.fields || [],
       });
 
-      await sendBg({
-        type: "MARK_TEMPLATE_USED",
-        templateId: tpl.template_code,
-      });
+      if (!fillRes.ok) {
+        showBanner(fillRes.error || "Could not autofill this page.", "error");
+        return;
+      }
 
       state.lastAppliedTemplate = tpl;
       await chrome.storage.local.set({
@@ -223,7 +224,8 @@
       }
 
       showBanner(
-        `Applied ${tpl.template_code}: filled ${fillRes.matchedCount}/${fillRes.totalIncluded} fields on page.`,
+        fillRes.message ||
+          `Applied ${tpl.name} (${tpl.template_code}): filled ${fillRes.matchedCount ?? 0}/${fillRes.totalIncluded ?? 0} fields.`,
         "ok"
       );
       loadTemplates();
@@ -345,29 +347,38 @@
     els.btnScanPage.textContent = "Scanning form...";
     try {
       const res = await sendToActiveTab({ type: "CAPTURE_FORM" });
-      if (!res || !res.ok || !res.fields?.length) {
-        showBanner("No visible form inputs found on the current tab.", "error");
+      if (!res || !res.ok || (!res.fields?.length && !res.flipkartMeta?.images?.length)) {
+        showBanner("Open Step 3 (Add Product Details) with filled fields first.", "error");
         return;
       }
       state.scannedForm = res;
-      els.captureCount.textContent = `${res.fields.length} fields captured`;
-      els.captureCategory.textContent = res.summary?.category || "Flipkart Form";
+      const imgCount = res.flipkartMeta?.images?.length || 0;
+      els.captureCount.textContent = `${res.fields.length} fields${
+        imgCount ? ` + ${imgCount} images` : ""
+      } captured`;
+      els.captureCategory.textContent =
+        res.flipkartMeta?.vertical_name || res.summary?.category || "Flipkart Form";
       els.saveTplName.value =
         res.summary?.product_title ||
-        `${res.summary?.category || "Listing"} Template`;
+        `${res.flipkartMeta?.vertical_name || "Listing"} - ${
+          res.flipkartMeta?.brand || "Template"
+        }`;
 
       els.captureFieldsMini.innerHTML = res.fields
-        .slice(0, 12)
+        .slice(0, 14)
         .map(
           (f) =>
-            `<div class="mini-row"><span>${escapeHtml(f.label)}</span><strong>${escapeHtml(
-              String(f.value ?? "")
-            )}</strong></div>`
+            `<div class="mini-row"><span>${escapeHtml(
+              f.tabName ? `[${f.tabName.split(",")[0]}] ${f.label}` : f.label
+            )}</span><strong>${escapeHtml(String(f.value ?? ""))}</strong></div>`
         )
         .join("");
 
       els.capturePreview.style.display = "flex";
-      showBanner(`Scanned ${res.fields.length} fields! Give it a name and save.`, "ok");
+      showBanner(
+        `Scanned ${res.fields.length} fields across tabs! Enter a Template Name and save.`,
+        "ok"
+      );
     } catch (err) {
       showBanner(
         err instanceof Error ? err.message : "Could not scan active tab.",
@@ -375,7 +386,7 @@
       );
     } finally {
       els.btnScanPage.disabled = false;
-      els.btnScanPage.textContent = "1. Scan Active Page Form";
+      els.btnScanPage.textContent = "1. Scan All Tabs & Images";
     }
   });
 
@@ -399,8 +410,14 @@
           name,
           template_code: els.saveTplCode.value.trim() || undefined,
           seller_account_id: state.activeAccountId || null,
-          category: state.scannedForm.summary?.category || "",
-          brand: state.scannedForm.summary?.brand || "",
+          category:
+            state.scannedForm.flipkartMeta?.vertical_name ||
+            state.scannedForm.summary?.category ||
+            "",
+          brand:
+            state.scannedForm.flipkartMeta?.brand ||
+            state.scannedForm.summary?.brand ||
+            "",
           source_url: state.scannedForm.sourceUrl || "",
           fields: state.scannedForm.fields,
           summary: state.scannedForm.summary || {},

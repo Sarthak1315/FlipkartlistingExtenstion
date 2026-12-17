@@ -1,8 +1,8 @@
 import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
+import { getAuthenticatedContext } from "@/lib/auth-server";
 import { prisma } from "@/lib/prisma";
 import { serializeTemplate } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/auth-server";
 import { isUuid, normalizeTemplateCode } from "@/lib/template-helpers";
 
 export async function OPTIONS() {
@@ -16,20 +16,22 @@ export async function GET(request: NextRequest) {
   }
 
   const { searchParams } = new URL(request.url);
-  const rawId = searchParams.get("id")?.trim() ?? "";
+  const rawQuery = searchParams.get("id")?.trim() ?? searchParams.get("q")?.trim() ?? "";
 
-  if (!rawId) {
-    return jsonError("Query parameter 'id' (Template Code or UUID) is required.", 400);
+  if (!rawQuery) {
+    return jsonError("Query parameter 'id' (Template ID, UUID, or Template Name) is required.", 400);
   }
 
   try {
-    const normalized = normalizeTemplateCode(rawId);
+    const normalized = normalizeTemplateCode(rawQuery);
     const tpl = await prisma.listingTemplate.findFirst({
       where: {
         userId: ctx.user.id,
-        ...(isUuid(rawId)
-          ? { OR: [{ id: rawId }, { templateCode: normalized }] }
-          : { templateCode: normalized }),
+        OR: [
+          ...(isUuid(rawQuery) ? [{ id: rawQuery }] : []),
+          { templateCode: normalized },
+          { name: { equals: rawQuery, mode: "insensitive" } },
+        ],
       },
       include: {
         sellerAccount: {
@@ -39,7 +41,7 @@ export async function GET(request: NextRequest) {
     });
 
     if (!tpl) {
-      return jsonError(`No template found matching ID "${rawId}".`, 404);
+      return jsonError(`No template found matching "${rawQuery}".`, 404);
     }
 
     return jsonOk({ template: serializeTemplate(tpl) });
@@ -71,9 +73,11 @@ export async function POST(request: NextRequest) {
     const existing = await prisma.listingTemplate.findFirst({
       where: {
         userId: ctx.user.id,
-        ...(isUuid(rawId)
-          ? { OR: [{ id: rawId }, { templateCode: normalized }] }
-          : { templateCode: normalized }),
+        OR: [
+          ...(isUuid(rawId) ? [{ id: rawId }] : []),
+          { templateCode: normalized },
+          { name: { equals: rawId, mode: "insensitive" } },
+        ],
       },
     });
 

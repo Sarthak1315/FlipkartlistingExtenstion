@@ -272,3 +272,27 @@ test("applyTemplateFields fills matched fields and dispatches input/change/blur 
   assert.equal(codCheckbox.checked, true);
   assert.deepEqual(titleInput._dispatchedEvents, ["input", "change", "blur"]);
 });
+
+test("parseFlipkartUrl and detectFlipkartStep detect Vertical, Brand, and Details steps", () => {
+  const step1 = FormEngine.detectFlipkartStep(
+    { body: { textContent: "Select The Vertical For Your Product" }, querySelectorAll: () => [] },
+    "https://seller.flipkart.com/index.html#dashboard/addListings/single"
+  );
+  assert.equal(step1.step, "vertical");
+
+  const step2 = FormEngine.detectFlipkartStep(
+    { body: { textContent: "Check for the Brand you want to sell" }, querySelectorAll: () => [] },
+    "https://seller.flipkart.com/index.html#dashboard/addListings/single?vertical=moisturizer_cream&vid=4303"
+  );
+  assert.equal(step2.step, "brand");
+  assert.equal(step2.parsed.vertical, "moisturizer_cream");
+  assert.equal(step2.parsed.vid, "4303");
+
+  const step3 = FormEngine.detectFlipkartStep(
+    { body: { textContent: "Add Product Details" }, querySelectorAll: () => [] },
+    "https://seller.flipkart.com/index.html#dashboard/addListings/single?brand=Inthera&vertical=moisturizer_cream&requestId=REQ6OXX&vid=4303"
+  );
+  assert.equal(step3.step, "details");
+  assert.equal(step3.parsed.brand, "Inthera");
+});
+

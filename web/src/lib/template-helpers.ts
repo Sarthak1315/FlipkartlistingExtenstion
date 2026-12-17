@@ -125,6 +125,7 @@ export function sanitizeCapturedFields(rawFields: unknown): CapturedField[] {
     result.push({
       key,
       label: label || key,
+      tabName: obj.tabName ? String(obj.tabName) : undefined,
       section: obj.section ? String(obj.section) : undefined,
       tag,
       inputType: obj.inputType ? String(obj.inputType) : undefined,

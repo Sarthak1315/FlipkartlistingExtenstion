@@ -94,17 +94,16 @@
 
         <div id="status-banner" class="alert" style="display: none"></div>
 
-        <!-- TAB 1: Reuse Template by ID -->
+        <!-- TAB 1: Reuse Template by Name or ID -->
         <div id="tab-reuse" class="tab-panel active">
           <div class="card">
             <label class="field">
-              <span>Enter Template ID (2nd time autofill)</span>
+              <span>Enter Template Name or ID</span>
               <div class="inline-row">
                 <input
                   id="lookup-id-input"
                   type="text"
-                  class="mono uppercase"
-                  placeholder="TPL-7K9M2X"
+                  placeholder="Template Name or TPL-..."
                 />
                 <button id="btn-apply-by-id" class="btn primary">
                   Autofill
@@ -121,7 +120,7 @@
             id="template-search"
             type="text"
             class="search-input"
-            placeholder="Filter saved templates by ID, name, or brand..."
+            placeholder="Filter saved templates by Name, ID, or brand..."
           />
           <div id="templates-list" class="templates-list">
             <div class="empty">Loading templates...</div>
@@ -132,10 +131,10 @@
         <div id="tab-capture" class="tab-panel">
           <div class="card stack">
             <p class="hint">
-              Open a Flipkart Seller Hub listing form, fill it once, then scan all visible inputs, dropdowns, textareas, and category attributes.
+              Fill Step 1 (Vertical), Step 2 (Brand), Images, and Step 3 tabs (Price/Stock, Descriptions) once, then scan all tabs and save by Name.
             </p>
             <button id="btn-scan-page" class="btn secondary full">
-              1. Scan Active Page Form
+              1. Scan All Tabs & Images
             </button>
           </div>
 
