@@ -1,12 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { decryptSecret } from "@/lib/crypto";
+import { jsonError } from "@/lib/api-response";
+import { getAuthenticatedContext } from "@/lib/auth-server";
 import {
   exchangeAuthorizationCode,
   persistFlipkartTokens,
+  readCredentials,
 } from "@/lib/flipkart-api";
+import { isPartnerOAuthEnabled } from "@/lib/flipkart-helpers";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(request: NextRequest) {
+  if (!isPartnerOAuthEnabled()) return jsonError("Not found.", 404);
+  const { ctx, error, status } = await getAuthenticatedContext(request);
+  if (!ctx) return jsonError(error || "Unauthorized", status);
+
   const url = new URL(request.url);
   const code = url.searchParams.get("code")?.trim();
   const state = url.searchParams.get("state")?.trim();
@@ -32,7 +39,6 @@ export async function GET(request: NextRequest) {
     const parsed = JSON.parse(rawCookie) as {
       state: string;
       accountId: string;
-      userId: string;
     };
     if (parsed.state !== state) {
       return NextResponse.redirect(
@@ -41,7 +47,7 @@ export async function GET(request: NextRequest) {
     }
 
     const account = await prisma.sellerAccount.findFirst({
-      where: { id: parsed.accountId, userId: parsed.userId },
+      where: { id: parsed.accountId, userId: ctx.user.id },
     });
     if (!account) {
       return NextResponse.redirect(
@@ -49,21 +55,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const appSecret = decryptSecret(account.appSecretEnc);
-    if (!account.appId || !appSecret) {
-      return NextResponse.redirect(
-        `${redirectBase}?fk_error=${encodeURIComponent("Missing App ID or App Secret.")}`
-      );
-    }
-
     const redirectUri = `${url.origin}/api/flipkart/oauth/callback`;
-    const tokenData = await exchangeAuthorizationCode({
-      appId: account.appId,
-      appSecret,
+    const tokenData = await exchangeAuthorizationCode(readCredentials(account), {
       code,
       redirectUri,
       state,
-      environment: account.environment,
     });
 
     await persistFlipkartTokens(account.id, tokenData);

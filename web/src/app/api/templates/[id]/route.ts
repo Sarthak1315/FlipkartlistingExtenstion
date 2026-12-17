@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
 import { serializeTemplate } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/auth-server";
+import { getAuthenticatedContext, ownsSellerAccount } from "@/lib/auth-server";
 import {
   extractSummaryFromFields,
   isUuid,
@@ -83,6 +83,9 @@ export async function PATCH(
     });
     if (!existing) {
       return jsonError("Template not found.", 404);
+    }
+    if (!(await ownsSellerAccount(ctx.user.id, body.seller_account_id))) {
+      return jsonError("Seller account not found.", 404);
     }
 
     const updates: Prisma.ListingTemplateUpdateInput = {};

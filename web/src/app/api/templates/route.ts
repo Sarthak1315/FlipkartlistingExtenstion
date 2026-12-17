@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
 import { serializeTemplate } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/auth-server";
+import { getAuthenticatedContext, ownsSellerAccount } from "@/lib/auth-server";
 import {
   extractSummaryFromFields,
   generateTemplateCode,
@@ -94,6 +94,10 @@ export async function POST(request: NextRequest) {
     : generateTemplateCode();
 
   try {
+    if (!(await ownsSellerAccount(ctx.user.id, body.seller_account_id))) {
+      return jsonError("Seller account not found.", 404);
+    }
+
     const created = await prisma.listingTemplate.create({
       data: {
         userId: ctx.user.id,

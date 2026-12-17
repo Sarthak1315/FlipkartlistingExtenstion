@@ -1,7 +1,9 @@
 import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
+import { Prisma } from "@prisma/client";
 import { getAuthenticatedContext } from "@/lib/auth-server";
 import { encryptSecret } from "@/lib/crypto";
+import { isPartnerOAuthEnabled, sanitizeListingDefaults } from "@/lib/flipkart-helpers";
 import { prisma } from "@/lib/prisma";
 import { serializeSellerAccount } from "@/lib/serializers";
 
@@ -24,10 +26,10 @@ export async function PATCH(
     seller_id?: string;
     store_email?: string;
     marketplace?: string;
-    environment?: string;
     auth_flow?: string;
     app_id?: string;
     app_secret?: string;
+    listing_defaults?: unknown;
     is_default?: boolean;
     status?: "active" | "paused";
     notes?: string;
@@ -54,7 +56,7 @@ export async function PATCH(
       });
     }
 
-    const updates: Record<string, unknown> = {};
+    const updates: Prisma.SellerAccountUpdateInput = {};
     if (body.account_name !== undefined) {
       const trimmed = body.account_name.trim();
       if (!trimmed) return jsonError("account_name cannot be empty.", 400);
@@ -65,18 +67,30 @@ export async function PATCH(
     if (body.marketplace !== undefined) {
       updates.marketplace = body.marketplace.trim() || "flipkart_in";
     }
-    if (body.environment !== undefined) {
-      updates.environment = body.environment === "sandbox" ? "sandbox" : "production";
-    }
     if (body.auth_flow !== undefined) {
       updates.authFlow =
-        body.auth_flow === "authorization_code"
+        body.auth_flow === "authorization_code" && isPartnerOAuthEnabled()
           ? "authorization_code"
           : "client_credentials";
     }
     if (body.app_id !== undefined) updates.appId = body.app_id.trim();
     if (body.app_secret !== undefined && body.app_secret.trim() !== "") {
       updates.appSecretEnc = encryptSecret(body.app_secret.trim());
+    }
+    if (body.listing_defaults !== undefined) {
+      updates.listingDefaults = sanitizeListingDefaults(body.listing_defaults);
+    }
+    // Tokens belong to the old keys. Keeping them would let calls go to the wrong seller.
+    if (
+      updates.appSecretEnc !== undefined ||
+      (updates.appId !== undefined && updates.appId !== existing.appId) ||
+      (updates.authFlow !== undefined && updates.authFlow !== existing.authFlow)
+    ) {
+      updates.accessTokenEnc = "";
+      updates.refreshTokenEnc = "";
+      updates.tokenExpiresAt = null;
+      updates.refreshExpiresAt = null;
+      updates.lastApiError = "";
     }
     if (body.is_default !== undefined) updates.isDefault = Boolean(body.is_default);
     if (body.status !== undefined) {

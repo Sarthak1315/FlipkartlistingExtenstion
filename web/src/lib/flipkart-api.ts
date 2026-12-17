@@ -1,513 +1,325 @@
 import type { SellerAccount as PrismaSellerAccount } from "@prisma/client";
 import { decryptSecret, encryptSecret } from "./crypto";
 import {
-  buildAuthorizationUrl,
   buildBasicAuthHeader,
-  buildFlipkartCreatePayload,
+  collectFlipkartErrors,
+  extractLocations,
   getFlipkartBaseUrl,
-  type FlipkartAuthFlow,
-  type FlipkartEnvironment,
-  type FlipkartListingMutationInput,
+  MAX_SKUS_PER_CALL,
+  type FlipkartListingDetails,
 } from "./flipkart-helpers";
 import { prisma } from "./prisma";
 
-export {
-  buildAuthorizationUrl,
-  buildBasicAuthHeader,
-  buildFlipkartCreatePayload,
-  getFlipkartBaseUrl,
-  type FlipkartAuthFlow,
-  type FlipkartEnvironment,
-  type FlipkartListingMutationInput,
-};
+const REQUEST_TIMEOUT_MS = 25_000;
+
+export class FlipkartApiError extends Error {
+  constructor(
+    message: string,
+    readonly httpStatus = 0
+  ) {
+    super(message);
+  }
+}
+
+async function request(
+  path: string,
+  init: RequestInit
+): Promise<{ status: number; ok: boolean; body: Record<string, unknown> }> {
+  let res: Response;
+  let raw: string;
+  try {
+    res = await fetch(`${getFlipkartBaseUrl()}${path}`, {
+      ...init,
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    raw = await res.text();
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    throw new FlipkartApiError(
+      timedOut
+        ? "Flipkart did not reply in time. If you were sending a change it may still have gone through, so sync this SKU before trying again."
+        : "Could not reach Flipkart. Check the connection and try again."
+    );
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    // Some endpoints may answer with a bare array; keep it reachable under a key.
+    body = Array.isArray(parsed) ? { items: parsed } : ((parsed ?? {}) as Record<string, unknown>);
+  } catch {
+    body = {};
+  }
+  return { status: res.status, ok: res.ok, body };
+}
+
+// ============================================================
+// OAuth
+// ============================================================
 
 export interface FlipkartTokenResponse {
   access_token: string;
-  token_type?: string;
   refresh_token?: string;
   expires_in?: number;
   refresh_token_expires_in?: number;
   scope?: string;
-  error?: string;
-  error_description?: string;
 }
 
-export interface FlipkartTokenExpiryResponse {
-  expired: boolean;
-  token_type: string;
-  expires_in: number;
-}
-
-async function parseJsonResponse<T>(res: Response): Promise<T & { _status: number }> {
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    parsed = { raw: text };
-  }
-  return { ...(parsed as T), _status: res.status };
-}
-
-export async function generateClientCredentialsToken(params: {
+interface AppCredentials {
   appId: string;
   appSecret: string;
-  environment?: string;
-}): Promise<FlipkartTokenResponse> {
-  const baseUrl = getFlipkartBaseUrl(params.environment);
-  const url = `${baseUrl}/oauth-service/oauth/token?grant_type=client_credentials&scope=Seller_Api`;
+}
 
-  const res = await fetch(url, {
-    method: "GET",
+async function requestToken(
+  credentials: AppCredentials,
+  query: Record<string, string>
+): Promise<FlipkartTokenResponse> {
+  const res = await request(`/oauth-service/oauth/token?${new URLSearchParams(query)}`, {
     headers: {
-      Authorization: buildBasicAuthHeader(params.appId, params.appSecret),
+      Authorization: buildBasicAuthHeader(credentials.appId, credentials.appSecret),
       Accept: "application/json",
     },
-    cache: "no-store",
   });
-
-  const data = await parseJsonResponse<FlipkartTokenResponse>(res);
-  if (!res.ok || !data.access_token) {
-    throw new Error(
-      data.error_description ||
-        data.error ||
-        `Flipkart OAuth failed (HTTP ${res.status}). Check App ID and App Secret.`
+  if (!res.ok || !res.body.access_token) {
+    if (res.status === 401) {
+      throw new FlipkartApiError(
+        "Flipkart rejected these credentials. Check the Application ID and Application Secret.",
+        401
+      );
+    }
+    throw new FlipkartApiError(
+      collectFlipkartErrors(res.body).join(" ") ||
+        `Flipkart did not issue an access token (HTTP ${res.status}).`,
+      res.status
     );
   }
-  return data;
+  return res.body as unknown as FlipkartTokenResponse;
 }
 
-// Authorization URL builder imported from ./flipkart-helpers
+export function generateClientCredentialsToken(credentials: AppCredentials) {
+  return requestToken(credentials, { grant_type: "client_credentials", scope: "Seller_Api" });
+}
 
-export async function exchangeAuthorizationCode(params: {
-  appId: string;
-  appSecret: string;
-  code: string;
-  redirectUri: string;
-  state: string;
-  environment?: string;
-}): Promise<FlipkartTokenResponse> {
-  const baseUrl = getFlipkartBaseUrl(params.environment);
-  const qs = new URLSearchParams({
+export function exchangeAuthorizationCode(
+  credentials: AppCredentials,
+  params: { code: string; redirectUri: string; state: string }
+) {
+  return requestToken(credentials, {
     redirect_uri: params.redirectUri,
     grant_type: "authorization_code",
     state: params.state,
     code: params.code,
   });
-  const url = `${baseUrl}/oauth-service/oauth/token?${qs.toString()}`;
-
-  const res = await fetch(url, {
-    method: "GET",
-    headers: {
-      Authorization: buildBasicAuthHeader(params.appId, params.appSecret),
-      Accept: "application/json",
-    },
-    cache: "no-store",
-  });
-
-  const data = await parseJsonResponse<FlipkartTokenResponse>(res);
-  if (!res.ok || !data.access_token) {
-    throw new Error(
-      data.error_description ||
-        data.error ||
-        `Failed to exchange Flipkart authorization code (HTTP ${res.status}).`
-    );
-  }
-  return data;
 }
 
-export async function refreshFlipkartAccessToken(params: {
-  appId: string;
-  appSecret: string;
-  refreshToken: string;
-  environment?: string;
-}): Promise<FlipkartTokenResponse> {
-  const baseUrl = getFlipkartBaseUrl(params.environment);
-  const qs = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: params.refreshToken,
-  });
-  const url = `${baseUrl}/oauth-service/oauth/token?${qs.toString()}`;
-
-  const res = await fetch(url, {
-    method: "GET",
-    headers: {
-      Authorization: buildBasicAuthHeader(params.appId, params.appSecret),
-      Accept: "application/json",
-    },
-    cache: "no-store",
-  });
-
-  const data = await parseJsonResponse<FlipkartTokenResponse>(res);
-  if (!res.ok || !data.access_token) {
-    throw new Error(
-      data.error_description ||
-        data.error ||
-        `Failed to refresh Flipkart access token (HTTP ${res.status}).`
-    );
-  }
-  return data;
+export function refreshFlipkartAccessToken(credentials: AppCredentials, refreshToken: string) {
+  return requestToken(credentials, { grant_type: "refresh_token", refresh_token: refreshToken });
 }
 
-export async function checkFlipkartTokenExpiry(params: {
-  appId: string;
-  appSecret: string;
-  tokenType: "access" | "refresh";
-  token: string;
-  environment?: string;
-}): Promise<FlipkartTokenExpiryResponse> {
-  const baseUrl = getFlipkartBaseUrl(params.environment);
-  const qs = new URLSearchParams({
-    token_type: params.tokenType,
-    token: params.token,
-  });
-  const url = `${baseUrl}/oauth-service/oauth/token/expiry?${qs.toString()}`;
-
-  const res = await fetch(url, {
-    method: "GET",
+export async function checkFlipkartTokenExpiry(
+  credentials: AppCredentials,
+  tokenType: "access" | "refresh",
+  token: string
+): Promise<{ expired: boolean; expires_in: number }> {
+  const qs = new URLSearchParams({ token_type: tokenType, token });
+  const res = await request(`/oauth-service/oauth/token/expiry?${qs}`, {
     headers: {
-      Authorization: buildBasicAuthHeader(params.appId, params.appSecret),
+      Authorization: buildBasicAuthHeader(credentials.appId, credentials.appSecret),
       "Content-Type": "application/json",
     },
-    cache: "no-store",
   });
-
-  const data = await parseJsonResponse<FlipkartTokenExpiryResponse & { error_description?: string; error?: string }>(res);
-  if (!res.ok || typeof data.expired !== "boolean") {
-    throw new Error(
-      data.error_description ||
-        data.error ||
-        `Failed to check token expiry (HTTP ${res.status}).`
+  if (!res.ok || typeof res.body.expired !== "boolean") {
+    throw new FlipkartApiError(
+      collectFlipkartErrors(res.body).join(" ") ||
+        `Failed to check token expiry (HTTP ${res.status}).`,
+      res.status
     );
   }
-  return {
-    expired: data.expired,
-    token_type: data.token_type,
-    expires_in: Number(data.expires_in ?? 0),
-  };
+  return { expired: res.body.expired, expires_in: Number(res.body.expires_in ?? 0) };
 }
 
-export async function persistFlipkartTokens(
-  accountId: string,
-  tokenData: FlipkartTokenResponse
-) {
-  const now = Date.now();
-  const expiresAt = tokenData.expires_in
-    ? new Date(now + Number(tokenData.expires_in) * 1000)
-    : new Date(now + 60 * 24 * 60 * 60 * 1000);
-  const refreshExpiresAt = tokenData.refresh_token_expires_in
-    ? new Date(now + Number(tokenData.refresh_token_expires_in) * 1000)
-    : undefined;
+/** Reads saved credentials, with a clear message for each way they can be unusable. */
+export function readCredentials(account: PrismaSellerAccount): AppCredentials {
+  const appId = account.appId.trim();
+  if (!appId || !account.appSecretEnc) {
+    throw new FlipkartApiError(
+      `Add the Application ID and Application Secret for "${account.accountName}" in Accounts & API Settings first.`
+    );
+  }
+  const appSecret = decryptSecret(account.appSecretEnc);
+  if (!appSecret) {
+    throw new FlipkartApiError(
+      `The saved secret for "${account.accountName}" can't be read, usually because AUTH_SECRET changed on the server. Enter the Application Secret again.`
+    );
+  }
+  return { appId, appSecret };
+}
 
+export async function persistFlipkartTokens(accountId: string, token: FlipkartTokenResponse) {
+  const now = Date.now();
+  const lifetime = Number(token.expires_in) || 60 * 24 * 60 * 60;
   return prisma.sellerAccount.update({
     where: { id: accountId },
     data: {
-      accessTokenEnc: encryptSecret(tokenData.access_token),
-      ...(tokenData.refresh_token
-        ? { refreshTokenEnc: encryptSecret(tokenData.refresh_token) }
+      accessTokenEnc: encryptSecret(token.access_token),
+      tokenExpiresAt: new Date(now + lifetime * 1000),
+      ...(token.refresh_token ? { refreshTokenEnc: encryptSecret(token.refresh_token) } : {}),
+      ...(token.refresh_token_expires_in
+        ? { refreshExpiresAt: new Date(now + Number(token.refresh_token_expires_in) * 1000) }
         : {}),
-      tokenExpiresAt: expiresAt,
-      ...(refreshExpiresAt ? { refreshExpiresAt } : {}),
-      tokenScope: tokenData.scope || "Seller_Api",
+      tokenScope: token.scope || "Seller_Api",
       lastApiError: "",
     },
   });
 }
 
-export async function ensureValidFlipkartToken(
-  account: PrismaSellerAccount,
-  forceRefresh = false
-): Promise<{ accessToken: string; account: PrismaSellerAccount }> {
-  const appId = account.appId.trim();
-  const appSecret = decryptSecret(account.appSecretEnc);
+async function recordApiError(accountId: string, message: string) {
+  await prisma.sellerAccount.update({
+    where: { id: accountId },
+    data: { lastApiError: message.slice(0, 1000) },
+  });
+}
 
-  if (!appId || !appSecret) {
-    throw new Error(
-      `Flipkart App ID and App Secret are not configured for "${account.accountName}". Open Account Settings to add them.`
-    );
-  }
-
-  const storedAccessToken = decryptSecret(account.accessTokenEnc);
-  const expiresSoon =
-    !account.tokenExpiresAt ||
-    account.tokenExpiresAt.getTime() - Date.now() < 5 * 60 * 1000;
-
-  if (!forceRefresh && storedAccessToken && !expiresSoon) {
-    return { accessToken: storedAccessToken, account };
-  }
-
+/** Gets a new token for the account, using whichever flow it is set up for. */
+export async function renewFlipkartToken(
+  account: PrismaSellerAccount
+): Promise<PrismaSellerAccount> {
   try {
-    const refreshToken = decryptSecret(account.refreshTokenEnc);
-    let tokenData: FlipkartTokenResponse;
-
-    if (account.authFlow === "authorization_code") {
-      if (!refreshToken) {
-        throw new Error(
-          `Third-party authorization required for "${account.accountName}". Click "Authorize on Flipkart" in Account Settings.`
-        );
-      }
-      tokenData = await refreshFlipkartAccessToken({
-        appId,
-        appSecret,
-        refreshToken,
-        environment: account.environment,
-      });
-    } else {
-      tokenData = await generateClientCredentialsToken({
-        appId,
-        appSecret,
-        environment: account.environment,
-      });
+    const credentials = readCredentials(account);
+    if (account.authFlow !== "authorization_code") {
+      return await persistFlipkartTokens(
+        account.id,
+        await generateClientCredentialsToken(credentials)
+      );
     }
-
-    const updated = await persistFlipkartTokens(account.id, tokenData);
-    return { accessToken: tokenData.access_token, account: updated };
+    const refreshToken = decryptSecret(account.refreshTokenEnc);
+    if (!refreshToken) {
+      throw new FlipkartApiError(
+        `"${account.accountName}" still has to be authorized on Flipkart.`
+      );
+    }
+    return await persistFlipkartTokens(
+      account.id,
+      await refreshFlipkartAccessToken(credentials, refreshToken)
+    );
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Flipkart token refresh failed.";
-    await prisma.sellerAccount.update({
-      where: { id: account.id },
-      data: { lastApiError: message },
-    });
-    throw new Error(message);
+    const message = err instanceof Error ? err.message : "Could not get a Flipkart token.";
+    await recordApiError(account.id, message);
+    throw err;
   }
 }
 
-async function flipkartSellerFetch<T>(
+/** Returns the account with a usable access token, renewing it when it is about to expire. */
+export async function ensureValidFlipkartToken(
+  account: PrismaSellerAccount
+): Promise<PrismaSellerAccount> {
+  const freshEnough =
+    account.tokenExpiresAt && account.tokenExpiresAt.getTime() - Date.now() > 5 * 60 * 1000;
+  if (freshEnough && decryptSecret(account.accessTokenEnc)) return account;
+  return renewFlipkartToken(account);
+}
+
+// ============================================================
+// Seller endpoints
+// ============================================================
+
+async function sellerRequest(
   account: PrismaSellerAccount,
   path: string,
-  init: RequestInit = {}
-): Promise<{ data: T; status: number; account: PrismaSellerAccount }> {
-  let { accessToken, account: freshAccount } = await ensureValidFlipkartToken(account, false);
-  const baseUrl = getFlipkartBaseUrl(freshAccount.environment);
-
-  const doFetch = async (token: string) =>
-    fetch(`${baseUrl}${path}`, {
-      ...init,
+  jsonBody?: unknown
+): Promise<Record<string, unknown>> {
+  const send = (acc: PrismaSellerAccount) =>
+    request(path, {
+      method: jsonBody === undefined ? "GET" : "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${decryptSecret(acc.accessTokenEnc)}`,
         "Content-Type": "application/json; charset=utf-8",
         Accept: "application/json",
-        ...(init.headers || {}),
       },
-      cache: "no-store",
+      body: jsonBody === undefined ? undefined : JSON.stringify(jsonBody),
     });
 
-  let res = await doFetch(accessToken);
-
-  // Per Flipkart docs: 401 means token expired -> regenerate and retry once
-  if (res.status === 401) {
-    const refreshed = await ensureValidFlipkartToken(freshAccount, true);
-    accessToken = refreshed.accessToken;
-    freshAccount = refreshed.account;
-    res = await doFetch(accessToken);
-  }
-
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    parsed = { raw: text };
-  }
+  let res = await send(await ensureValidFlipkartToken(account));
+  // Flipkart answers 401 for an expired or revoked token: get a new one and retry once.
+  if (res.status === 401) res = await send(await renewFlipkartToken(account));
 
   if (!res.ok) {
-    const errMsg =
-      String(
-        parsed.message ||
-          parsed.error_description ||
-          parsed.error ||
-          `Flipkart API request failed (HTTP ${res.status}).`
-      );
-    await prisma.sellerAccount.update({
-      where: { id: freshAccount.id },
-      data: { lastApiError: errMsg },
-    });
-    throw new Error(errMsg);
+    const message =
+      collectFlipkartErrors(res.body).join(" ") ||
+      (res.status === 401 || res.status === 403
+        ? "Flipkart refused access. Check that this application has Seller API access."
+        : `Flipkart returned an error (HTTP ${res.status}).`);
+    await recordApiError(account.id, message);
+    throw new FlipkartApiError(message, res.status);
   }
-
-  return { data: parsed as T, status: res.status, account: freshAccount };
+  return res.body;
 }
 
-// ============================================================
-// Flipkart Marketplace Seller API v3 — Listings Endpoints
-// ============================================================
+export interface FlipkartSearchPage {
+  listings: Array<{ sku: string; product_id: string; listing_id: string }>;
+  nextPageId: string | null;
+}
 
-export interface FlipkartListingItem {
-  listing_id?: string;
-  product_id?: string;
-  sku?: string;
-  title?: string;
-  product_title?: string;
-  vertical?: string;
-  category?: string;
-  price?: {
-    mrp?: number;
-    selling_price?: number;
-    currency?: string;
+/** One page of every listing in the account. Returns IDs only, never prices or titles. */
+export async function searchListings(
+  account: PrismaSellerAccount,
+  pageId: string | null
+): Promise<FlipkartSearchPage> {
+  const body = await sellerRequest(account, "/sellers/listings/v3/search", {
+    filters: {},
+    page_id: pageId,
+  });
+  const rows = Array.isArray(body.listings) ? (body.listings as Record<string, unknown>[]) : [];
+  return {
+    listings: rows
+      .map((row) => ({
+        sku: String(row.sku_id ?? "").trim(),
+        product_id: String(row.product_id ?? "").trim(),
+        listing_id: String(row.listing_id ?? "").trim(),
+      }))
+      .filter((row) => row.sku),
+    nextPageId: body.has_more === true && body.next_page_id ? String(body.next_page_id) : null,
   };
-  tax?: {
-    hsn?: string;
-    tax_code?: string;
-  };
-  listing_status?: string;
-  fulfillment_profile?: string;
-  fulfillment?: {
-    dispatch_sla?: number;
-    shipping_provider?: string;
-    procurement_type?: string;
-  };
-  locations?: Array<{
-    id?: string;
-    status?: string;
-    inventory?: number;
-  }>;
-  packages?: Array<{
-    name?: string;
-    dimensions?: { length?: number; breadth?: number; height?: number };
-    weight?: number;
-  }>;
-  [key: string]: unknown;
 }
 
-export interface FlipkartSkuBatchResponse {
-  available?: Record<string, FlipkartListingItem>;
-  unavailable?: string[];
-  invalid?: string[];
+export interface FlipkartDetailsResult {
+  available: Record<string, FlipkartListingDetails>;
+  unavailable: string[];
+  invalid: string[];
 }
 
-export interface FlipkartSearchResponse {
-  has_more?: boolean;
-  next_page_id?: string;
-  listings?: FlipkartListingItem[];
-  products?: FlipkartListingItem[];
-  available?: Record<string, FlipkartListingItem>;
-  [key: string]: unknown;
-}
-
-export async function fetchFlipkartListingsBySkus(
+/** Full details for up to 10 SKUs. */
+export async function fetchListingDetails(
   account: PrismaSellerAccount,
   skus: string[]
-) {
-  const cleanSkus = skus.map((s) => s.trim()).filter(Boolean).slice(0, 10);
-  if (!cleanSkus.length) {
-    throw new Error("At least one SKU ID is required.");
+): Promise<FlipkartDetailsResult> {
+  if (skus.length > MAX_SKUS_PER_CALL) {
+    throw new FlipkartApiError(`Flipkart allows at most ${MAX_SKUS_PER_CALL} SKUs per call.`);
   }
-  const encoded = cleanSkus.map(encodeURIComponent).join(",");
-  return flipkartSellerFetch<FlipkartSkuBatchResponse>(
-    account,
-    `/sellers/listings/v3/${encoded}`,
-    { method: "GET" }
-  );
+  const body = await sellerRequest(account, "/sellers/listings/v3/details", { sku_ids: skus });
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+  return {
+    available: (body.available ?? {}) as Record<string, FlipkartListingDetails>,
+    unavailable: list(body.unavailable),
+    invalid: list(body.invalid),
+  };
 }
 
-export async function searchFlipkartListings(
-  account: PrismaSellerAccount,
-  options: {
-    listingStatus?: "ACTIVE" | "INACTIVE";
-    pageId?: string | null;
-    batchNo?: number;
-  } = {}
-) {
-  // Try standard /sellers/listings/v3/search first; fallback to /sellers/listings/v3/product/search if 404
-  try {
-    return await flipkartSellerFetch<FlipkartSearchResponse>(
-      account,
-      "/sellers/listings/v3/search",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          ...(options.listingStatus ? { listing_status: options.listingStatus } : {}),
-          page_id: options.pageId ?? null,
-        }),
-      }
-    );
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    if (!msg.includes("404")) throw err;
-    return flipkartSellerFetch<FlipkartSearchResponse>(
-      account,
-      "/sellers/listings/v3/product/search",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          batchNo: options.batchNo ?? 0,
-        }),
-      }
-    );
-  }
+export async function fetchLocations(account: PrismaSellerAccount) {
+  return extractLocations(await sellerRequest(account, "/sellers/locations/allLocations"));
 }
 
-// FlipkartListingMutationInput & buildFlipkartCreatePayload imported from ./flipkart-helpers
+const WRITE_PATHS = {
+  create: "/sellers/listings/v3",
+  update: "/sellers/listings/v3/update",
+  price: "/sellers/listings/v3/update/price",
+  inventory: "/sellers/listings/v3/update/inventory",
+} as const;
 
-export async function createFlipkartListing(
+export function sendListingChange(
   account: PrismaSellerAccount,
-  input: FlipkartListingMutationInput
+  kind: keyof typeof WRITE_PATHS,
+  payload: Record<string, unknown>
 ) {
-  return flipkartSellerFetch<Record<string, unknown>>(
-    account,
-    "/sellers/listings/v3",
-    {
-      method: "POST",
-      body: JSON.stringify(buildFlipkartCreatePayload(input)),
-    }
-  );
-}
-
-export async function updateFlipkartListing(
-  account: PrismaSellerAccount,
-  input: FlipkartListingMutationInput
-) {
-  return flipkartSellerFetch<Record<string, unknown>>(
-    account,
-    "/sellers/listings/v3/update",
-    {
-      method: "POST",
-      body: JSON.stringify(buildFlipkartCreatePayload(input)),
-    }
-  );
-}
-
-export async function updateFlipkartListingPrice(
-  account: PrismaSellerAccount,
-  params: { sku: string; mrp: number; selling_price: number }
-) {
-  return flipkartSellerFetch<Record<string, unknown>>(
-    account,
-    "/sellers/listings/v3/update/price",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        [params.sku]: {
-          price: {
-            mrp: Number(params.mrp),
-            selling_price: Number(params.selling_price),
-            currency: "INR",
-          },
-        },
-      }),
-    }
-  );
-}
-
-export async function updateFlipkartListingInventory(
-  account: PrismaSellerAccount,
-  params: { sku: string; inventory: number; location_id?: string }
-) {
-  return flipkartSellerFetch<Record<string, unknown>>(
-    account,
-    "/sellers/listings/v3/update/inventory",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        [params.sku]: {
-          locations: [
-            {
-              id: params.location_id?.trim() || "WH",
-              inventory: Number(params.inventory),
-            },
-          ],
-        },
-      }),
-    }
-  );
+  return sellerRequest(account, WRITE_PATHS[kind], payload);
 }

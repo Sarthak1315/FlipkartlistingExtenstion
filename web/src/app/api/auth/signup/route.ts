@@ -18,6 +18,9 @@ export async function POST(request: NextRequest) {
   if (!isDatabaseConfigured()) {
     return jsonError("DATABASE_URL is not configured.", 503);
   }
+  if (process.env.ALLOW_PUBLIC_SIGNUP !== "true") {
+    return jsonError("Signup is closed. Ask the Super Admin to create an account for you.", 403);
+  }
 
   let body: {
     email?: string;

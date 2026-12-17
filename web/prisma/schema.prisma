@@ -47,6 +47,7 @@ model SellerAccount {
   tokenScope       String            @default("") @map("token_scope")
   lastSyncedAt     DateTime?         @map("last_synced_at") @db.Timestamptz(6)
   lastApiError     String            @default("") @map("last_api_error")
+  listingDefaults  Json              @default("{}") @map("listing_defaults")
   isDefault        Boolean           @default(false) @map("is_default")
   status           String            @default("active")
   notes            String            @default("")

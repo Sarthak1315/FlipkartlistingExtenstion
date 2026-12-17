@@ -6,6 +6,7 @@ import {
   verifySessionToken,
 } from "./auth";
 import { prisma } from "./prisma";
+import { isUuid } from "./template-helpers";
 
 export type UserRole = "user" | "super_admin";
 
@@ -132,4 +133,15 @@ export async function requireSuperAdminApi(request: NextRequest) {
     };
   }
   return result;
+}
+
+/** True when the ID is blank (nothing to check) or is one of this user's own accounts. */
+export async function ownsSellerAccount(
+  userId: string,
+  sellerAccountId: string | null | undefined
+): Promise<boolean> {
+  if (!sellerAccountId) return true;
+  if (!isUuid(sellerAccountId)) return false;
+  const count = await prisma.sellerAccount.count({ where: { id: sellerAccountId, userId } });
+  return count > 0;
 }

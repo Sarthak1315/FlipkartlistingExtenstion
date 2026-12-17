@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
 import { serializeListing } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/auth-server";
+import { getAuthenticatedContext, ownsSellerAccount } from "@/lib/auth-server";
 import { parseOptionalInt, parseOptionalNumber } from "@/lib/template-helpers";
 
 export async function OPTIONS() {
@@ -46,6 +46,15 @@ export async function PATCH(
     });
     if (!existing) {
       return jsonError("Listing not found.", 404);
+    }
+    if (!(await ownsSellerAccount(ctx.user.id, body.seller_account_id))) {
+      return jsonError("Seller account not found.", 404);
+    }
+    if (existing.syncedFromApi && body.status !== undefined && body.status !== existing.status) {
+      return jsonError(
+        "This listing is live on Flipkart. Change its status through the Flipkart API instead.",
+        409
+      );
     }
 
     const updates: Prisma.ListingUpdateInput = {};

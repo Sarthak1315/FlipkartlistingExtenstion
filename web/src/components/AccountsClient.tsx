@@ -19,9 +19,14 @@ import {
 import { useEffect, useState } from "react";
 import type {
   FlipkartAuthFlow,
-  FlipkartEnvironment,
-  SellerAccount,
-} from "@/lib/types";
+  ListingDefaults,
+  SellerLocation,
+} from "@/lib/flipkart-helpers";
+import { syncFlipkartAccount } from "@/lib/sync-client";
+import type { SellerAccount } from "@/lib/types";
+import { ListingDefaultsFields } from "./ListingDefaultsFields";
+
+const PARTNER_OAUTH = process.env.NEXT_PUBLIC_ENABLE_PARTNER_OAUTH === "true";
 
 interface AccountsClientProps {
   userEmail: string;
@@ -47,11 +52,14 @@ export function AccountsClient({
   const [sellerId, setSellerId] = useState("");
   const [storeEmail, setStoreEmail] = useState("");
   const [marketplace, setMarketplace] = useState("flipkart_in");
-  const [environment, setEnvironment] = useState<FlipkartEnvironment>("production");
   const [authFlow, setAuthFlow] = useState<FlipkartAuthFlow>("client_credentials");
   const [appId, setAppId] = useState("");
   const [appSecret, setAppSecret] = useState("");
   const [hasSavedSecret, setHasSavedSecret] = useState(false);
+  const [defaults, setDefaults] = useState<ListingDefaults>({});
+  const [locations, setLocations] = useState<SellerLocation[]>([]);
+  const [loadingLocations, setLoadingLocations] = useState(false);
+  const [modalNote, setModalNote] = useState<string | null>(null);
   const [isDefault, setIsDefault] = useState(initialAccounts.length === 0);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -91,7 +99,9 @@ export function AccountsClient({
     setSellerId("");
     setStoreEmail("");
     setMarketplace("flipkart_in");
-    setEnvironment("production");
+    setDefaults({ country_of_origin: "IN" });
+    setLocations([]);
+    setModalNote(null);
     setAuthFlow("client_credentials");
     setAppId("");
     setAppSecret("");
@@ -108,7 +118,9 @@ export function AccountsClient({
     setSellerId(acc.seller_id);
     setStoreEmail(acc.store_email);
     setMarketplace(acc.marketplace || "flipkart_in");
-    setEnvironment(acc.environment || "production");
+    setDefaults(acc.listing_defaults);
+    setLocations([]);
+    setModalNote(null);
     setAuthFlow(acc.auth_flow || "client_credentials");
     setAppId(acc.app_id || "");
     setAppSecret("");
@@ -119,64 +131,90 @@ export function AccountsClient({
     setShowModal(true);
   }
 
-  async function handleSaveModal(e: React.FormEvent) {
+  function replaceAccount(next: SellerAccount) {
+    setAccounts((prev) => {
+      const rest = next.is_default ? prev.map((a) => ({ ...a, is_default: false })) : prev;
+      return rest.some((a) => a.id === next.id)
+        ? rest.map((a) => (a.id === next.id ? next : a))
+        : [...rest, next];
+    });
+  }
+
+  async function loadLocations(accountId: string) {
+    setLoadingLocations(true);
+    try {
+      const res = await fetch(`/api/flipkart/accounts/${accountId}/locations`);
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Could not load locations.");
+        return;
+      }
+      const found = json.locations as SellerLocation[];
+      setLocations(found);
+      if (found.length === 1) {
+        setDefaults((prev) => (prev.location_id ? prev : { ...prev, location_id: found[0].id }));
+      }
+    } catch {
+      setError("Network error while loading locations.");
+    } finally {
+      setLoadingLocations(false);
+    }
+  }
+
+  async function handleSaveModal(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    const testConnection = submitter?.value === "test";
     setError(null);
+    setModalNote(null);
     setSaving(true);
     try {
-      const payload: Record<string, unknown> = {
-        account_name: accountName.trim(),
-        seller_id: sellerId.trim(),
-        store_email: storeEmail.trim(),
-        marketplace,
-        environment,
-        auth_flow: authFlow,
-        app_id: appId.trim(),
-        is_default: isDefault,
-        notes: notes.trim(),
-      };
-      if (appSecret.trim()) {
-        payload.app_secret = appSecret.trim();
-      }
-
-      const res = await fetch(
-        editingId ? `/api/accounts/${editingId}` : "/api/accounts",
-        {
-          method: editingId ? "PATCH" : "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await fetch(editingId ? `/api/accounts/${editingId}` : "/api/accounts", {
+        method: editingId ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          account_name: accountName.trim(),
+          seller_id: sellerId.trim(),
+          store_email: storeEmail.trim(),
+          marketplace,
+          auth_flow: authFlow,
+          app_id: appId.trim(),
+          ...(appSecret.trim() ? { app_secret: appSecret.trim() } : {}),
+          listing_defaults: defaults,
+          is_default: isDefault,
+          notes: notes.trim(),
+        }),
+      });
       const json = await res.json();
       if (!res.ok) {
         setError(json.error || "Failed to save seller account.");
         return;
       }
+      const saved = json.account as SellerAccount;
+      replaceAccount(saved);
+      // The account now exists, so a failed test below must not create a second one.
+      setEditingId(saved.id);
+      setAppSecret("");
+      setHasSavedSecret(saved.has_app_secret);
 
-      if (editingId) {
-        setAccounts((prev) =>
-          prev.map((a) => {
-            if (a.id === editingId) return json.account;
-            return isDefault ? { ...a, is_default: false } : a;
-          })
-        );
-        setBanner({
-          kind: "ok",
-          text: `Updated API settings for "${json.account.account_name}".`,
-        });
-      } else {
-        setAccounts((prev) => {
-          const updated = isDefault
-            ? prev.map((a) => ({ ...a, is_default: false }))
-            : prev;
-          return [...updated, json.account];
-        });
-        setBanner({
-          kind: "ok",
-          text: `Added Flipkart Seller account "${json.account.account_name}".`,
-        });
+      if (!testConnection) {
+        setShowModal(false);
+        setBanner({ kind: "ok", text: `Saved "${saved.account_name}".` });
+        return;
       }
-      setShowModal(false);
+      const tokenRes = await fetch(`/api/flipkart/accounts/${saved.id}/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "renew" }),
+      });
+      const tokenJson = await tokenRes.json();
+      if (!tokenRes.ok) {
+        setError(`Saved, but the connection test failed. ${tokenJson.error || ""}`);
+        return;
+      }
+      replaceAccount(tokenJson.account);
+      setModalNote("Connected to Flipkart. Now fill in the listing defaults below and save.");
+      await loadLocations(saved.id);
     } catch {
       setError("Network error while saving account.");
     } finally {
@@ -186,7 +224,7 @@ export function AccountsClient({
 
   async function handleTokenAction(
     acc: SellerAccount,
-    action: "generate" | "refresh" | "expiry"
+    action: "renew" | "expiry"
   ) {
     setBanner(null);
     setBusyAccountId(acc.id);
@@ -206,7 +244,7 @@ export function AccountsClient({
         setBanner({
           kind: json.expiry.expired ? "err" : "ok",
           text: json.expiry.expired
-            ? `Access token for "${acc.account_name}" is EXPIRED. Click Generate/Refresh Token.`
+            ? `Access token for "${acc.account_name}" has expired. Click Test Connection to renew it.`
             : `Access token for "${acc.account_name}" is valid (${days} days remaining).`,
         });
         return;
@@ -217,7 +255,7 @@ export function AccountsClient({
         );
         setBanner({
           kind: "ok",
-          text: `Access token generated and encrypted for "${acc.account_name}"!`,
+          text: `"${acc.account_name}" is connected to Flipkart.`,
         });
       }
     } catch {
@@ -231,27 +269,16 @@ export function AccountsClient({
     setBanner(null);
     setBusyAccountId(acc.id);
     try {
-      const res = await fetch("/api/flipkart/listings/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seller_account_id: acc.id }),
+      const result = await syncFlipkartAccount(acc.id, {
+        onProgress: (text) => setBanner({ kind: "ok", text: `${acc.account_name}: ${text}` }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setBanner({ kind: "err", text: json.error || "Failed to sync listings." });
-        return;
-      }
-      if (json.account) {
-        setAccounts((prev) =>
-          prev.map((a) => (a.id === acc.id ? json.account : a))
-        );
-      }
+      if (result.account) replaceAccount(result.account);
       setBanner({
         kind: "ok",
-        text: `Synced ${json.syncedCount ?? 0} listings from Flipkart API for "${acc.account_name}". View them in Listed Items.`,
+        text: `Synced ${result.listings.length} listings for "${acc.account_name}". See them in Listed Items.`,
       });
-    } catch {
-      setBanner({ kind: "err", text: "Network error during Flipkart sync." });
+    } catch (err) {
+      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Sync failed." });
     } finally {
       setBusyAccountId(null);
     }
@@ -344,8 +371,7 @@ export function AccountsClient({
               <code className="font-mono text-[#14171F]">Application Secret</code>.
             </li>
             <li>
-              For 3rd-party apps, set Redirect URL to:{" "}
-              <code className="font-mono text-[#14171F]">{appUrl}/api/flipkart/oauth/callback</code>
+              Paste both below, test the connection, then set the location and manufacturer details used on every listing.
             </li>
           </ol>
         </div>
@@ -422,9 +448,6 @@ export function AccountsClient({
                                 Default
                               </span>
                             )}
-                            <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#5B6270] border border-[#E5E2DC]">
-                              {acc.environment}
-                            </span>
                           </div>
                           <div className="font-mono text-[11px] text-[#5B6270]">
                             {acc.seller_id
@@ -483,7 +506,11 @@ export function AccountsClient({
                         <div>
                           <div className="text-[#5B6270]">App Secret</div>
                           <div className="font-mono font-semibold text-[#14171F]">
-                            {acc.has_app_secret ? acc.app_secret_masked : "Not set"}
+                            {acc.app_secret_unreadable
+                              ? "Unreadable, enter it again"
+                              : acc.has_app_secret
+                                ? acc.app_secret_masked
+                                : "Not set"}
                           </div>
                         </div>
                       </div>
@@ -519,11 +546,11 @@ export function AccountsClient({
                         <button
                           type="button"
                           disabled={isBusy || !hasCreds}
-                          onClick={() => handleTokenAction(acc, "generate")}
+                          onClick={() => handleTokenAction(acc, "renew")}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
                         >
                           <KeyRound className="h-3.5 w-3.5" />
-                          {isBusy ? "Working..." : "Generate Token"}
+                          {isBusy ? "Working..." : "Test Connection"}
                         </button>
                       )}
 
@@ -610,6 +637,11 @@ export function AccountsClient({
                 {error}
               </div>
             )}
+            {modalNote && !error && (
+              <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                {modalNote}
+              </div>
+            )}
 
             <form onSubmit={handleSaveModal} className="mt-4 space-y-3.5">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -640,48 +672,21 @@ export function AccountsClient({
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
+              {PARTNER_OAUTH && (
                 <div>
                   <label className="block text-xs font-semibold text-[#5B6270]">
-                    Environment
-                  </label>
-                  <select
-                    value={environment}
-                    onChange={(e) =>
-                      setEnvironment(
-                        e.target.value === "sandbox" ? "sandbox" : "production"
-                      )
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  >
-                    <option value="production">Production (api.flipkart.net)</option>
-                    <option value="sandbox">Sandbox (sandbox-api.flipkart.net)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    OAuth Flow Type
+                    Application Type
                   </label>
                   <select
                     value={authFlow}
-                    onChange={(e) =>
-                      setAuthFlow(
-                        e.target.value === "authorization_code"
-                          ? "authorization_code"
-                          : "client_credentials"
-                      )
-                    }
+                    onChange={(e) => setAuthFlow(e.target.value as FlipkartAuthFlow)}
                     className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
                   >
-                    <option value="client_credentials">
-                      Self Access (Client Credentials)
-                    </option>
-                    <option value="authorization_code">
-                      3rd Party Partner (Authorization Code)
-                    </option>
+                    <option value="client_credentials">Self Access (my own store)</option>
+                    <option value="authorization_code">Partner app (another seller)</option>
                   </select>
                 </div>
-              </div>
+              )}
 
               <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5 space-y-3">
                 <div className="text-xs font-bold text-[#1D4ED8]">
@@ -712,10 +717,30 @@ export function AccountsClient({
                         ? "Saved (leave blank to keep existing secret)"
                         : "Paste your Flipkart Application Secret"
                     }
+                    autoComplete="new-password"
                     className="mt-1 w-full rounded-xl border border-[#E5E2DC] bg-white px-3 py-2 font-mono text-sm"
                   />
                 </div>
+                <button
+                  type="submit"
+                  value="test"
+                  disabled={saving || !appId.trim() || (!appSecret.trim() && !hasSavedSecret)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {saving ? "Working..." : "Save & test connection"}
+                </button>
               </div>
+
+              <ListingDefaultsFields
+                value={defaults}
+                onChange={setDefaults}
+                locations={locations}
+                loadingLocations={loadingLocations}
+                onLoadLocations={
+                  editingId && hasSavedSecret ? () => loadLocations(editingId) : undefined
+                }
+              />
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -780,7 +805,7 @@ export function AccountsClient({
                   disabled={saving}
                   className="rounded-xl bg-[#1D4ED8] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
                 >
-                  {saving ? "Saving..." : editingId ? "Save Changes" : "Save Account & Secret"}
+                  {saving ? "Saving..." : "Save & close"}
                 </button>
               </div>
             </form>

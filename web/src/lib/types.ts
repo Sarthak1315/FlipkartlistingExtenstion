@@ -1,3 +1,5 @@
+import type { FlipkartAuthFlow, ListingDefaults } from "./flipkart-helpers";
+
 export type FieldTag =
   | "input"
   | "textarea"
@@ -48,8 +50,6 @@ export interface TemplateSummary {
 }
 
 export type SellerAccountStatus = "active" | "paused";
-export type FlipkartEnvironment = "production" | "sandbox";
-export type FlipkartAuthFlow = "client_credentials" | "authorization_code";
 
 export interface SellerAccount {
   id: string;
@@ -58,11 +58,12 @@ export interface SellerAccount {
   seller_id: string;
   store_email: string;
   marketplace: string;
-  environment: FlipkartEnvironment;
   auth_flow: FlipkartAuthFlow;
   app_id: string;
   has_app_secret: boolean;
   app_secret_masked: string;
+  app_secret_unreadable: boolean;
+  listing_defaults: ListingDefaults;
   has_access_token: boolean;
   has_refresh_token: boolean;
   token_expires_at: string | null;

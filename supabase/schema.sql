@@ -94,6 +94,7 @@ create table if not exists flipkart_listing_extenstion.seller_accounts (
   token_scope text not null default '',
   last_synced_at timestamptz,
   last_api_error text not null default '',
+  listing_defaults jsonb not null default '{}'::jsonb,
   is_default boolean not null default false,
   status text not null default 'active' check (status in ('active', 'paused')),
   notes text not null default '',
@@ -123,6 +124,8 @@ alter table flipkart_listing_extenstion.seller_accounts
   add column if not exists last_synced_at timestamptz;
 alter table flipkart_listing_extenstion.seller_accounts
   add column if not exists last_api_error text not null default '';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists listing_defaults jsonb not null default '{}'::jsonb;
 
 create index if not exists idx_seller_accounts_user_id
   on flipkart_listing_extenstion.seller_accounts(user_id);

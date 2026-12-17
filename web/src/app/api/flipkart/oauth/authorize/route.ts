@@ -2,10 +2,11 @@ import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { jsonError } from "@/lib/api-response";
 import { getAuthenticatedContext } from "@/lib/auth-server";
-import { buildAuthorizationUrl } from "@/lib/flipkart-api";
+import { buildAuthorizationUrl, isPartnerOAuthEnabled } from "@/lib/flipkart-helpers";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(request: NextRequest) {
+  if (!isPartnerOAuthEnabled()) return jsonError("Not found.", 404);
   const { ctx, error, status } = await getAuthenticatedContext(request);
   if (!ctx) {
     return jsonError(error || "Unauthorized", status);
@@ -35,13 +36,12 @@ export async function GET(request: NextRequest) {
     appId: account.appId,
     redirectUri,
     state,
-    environment: account.environment,
   });
 
   const res = NextResponse.redirect(authorizeUrl);
   res.cookies.set(
     "fk_oauth_state",
-    JSON.stringify({ state, accountId: account.id, userId: ctx.user.id }),
+    JSON.stringify({ state, accountId: account.id }),
     {
       httpOnly: true,
       sameSite: "lax",

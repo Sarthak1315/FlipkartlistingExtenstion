@@ -1,16 +1,40 @@
-import { Prisma } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
 import { getAuthenticatedContext } from "@/lib/auth-server";
 import {
-  createFlipkartListing,
-  updateFlipkartListing,
-  updateFlipkartListingInventory,
-  updateFlipkartListingPrice,
+  ensureValidFlipkartToken,
+  fetchListingDetails,
+  sendListingChange,
 } from "@/lib/flipkart-api";
+import {
+  applyListingEdits,
+  buildInventoryPayload,
+  buildListingPayload,
+  buildPricePayload,
+  readSkuResult,
+  validateInventory,
+  validateListing,
+  validatePrice,
+  validateProductId,
+  type FlipkartListingDetails,
+  type ListingEdits,
+} from "@/lib/flipkart-helpers";
+import { findLocalListings, saveFlipkartListing } from "@/lib/listing-store";
 import { prisma } from "@/lib/prisma";
 import { serializeListing } from "@/lib/serializers";
-import { parseOptionalInt, parseOptionalNumber } from "@/lib/template-helpers";
+import { isUuid } from "@/lib/template-helpers";
+
+export const maxDuration = 60;
+
+const MODES = ["create", "update", "price", "inventory", "status"] as const;
+type Mode = (typeof MODES)[number];
+
+/** Quick edits may only touch their own fields, whatever else the request contains. */
+const QUICK_FIELDS: Partial<Record<Mode, (keyof ListingEdits)[]>> = {
+  price: ["mrp", "selling_price"],
+  inventory: ["inventory", "location_id"],
+  status: ["listing_status"],
+};
 
 export async function OPTIONS() {
   return handleOptions();
@@ -18,291 +42,144 @@ export async function OPTIONS() {
 
 export async function POST(request: NextRequest) {
   const { ctx, error, status } = await getAuthenticatedContext(request);
-  if (!ctx) {
-    return jsonError(error || "Unauthorized", status);
-  }
+  if (!ctx) return jsonError(error || "Unauthorized", status);
 
   let body: {
     seller_account_id?: string;
-    template_id?: string | null;
-    listing_db_id?: string | null;
-    mode?: "create" | "update" | "price" | "inventory";
+    mode?: string;
     sku?: string;
-    product_id?: string;
+    edits?: ListingEdits;
+    template_id?: string | null;
     product_title?: string;
     category?: string;
-    mrp?: number | string;
-    selling_price?: number | string;
-    inventory?: number | string;
-    location_id?: string;
-    hsn?: string;
-    tax_code?: string;
-    listing_status?: "ACTIVE" | "INACTIVE";
-    fulfillment_profile?: "NON_FBF" | "FBF";
-    dispatch_sla?: number | string;
-    shipping_provider?: "FLIPKART" | "SELLER";
-    procurement_type?: "REGULAR" | "EXPRESS" | "DOMESTIC";
-    package_name?: string;
-    length?: number | string;
-    breadth?: number | string;
-    height?: number | string;
-    weight?: number | string;
   };
-
   try {
     body = await request.json();
   } catch {
     return jsonError("Invalid JSON body.", 400);
   }
 
-  const accountId = body.seller_account_id?.trim();
-  const sku = body.sku?.trim();
-  const mode = body.mode || "create";
+  const mode = body.mode as Mode;
+  const accountId = String(body.seller_account_id ?? "").trim();
+  const sku = String(body.sku ?? "").trim();
+  if (!MODES.includes(mode)) return jsonError("Unknown publish mode.", 400);
+  if (!isUuid(accountId)) return jsonError("Select a Flipkart account first.", 400);
+  if (!sku) return jsonError("Seller SKU is required.", 400);
 
-  if (!accountId) {
-    return jsonError("Please select a target Flipkart Seller Account.", 400);
-  }
-  if (!sku) {
-    return jsonError("Seller SKU ID is required.", 400);
-  }
-
-  const account = await prisma.sellerAccount.findFirst({
-    where: { id: accountId, userId: ctx.user.id },
-  });
-  if (!account) {
-    return jsonError("Selected Seller Account not found.", 404);
-  }
-
-  const mrp = parseOptionalNumber(body.mrp) ?? 0;
-  const sellingPrice = parseOptionalNumber(body.selling_price) ?? 0;
-  const inventory = parseOptionalInt(body.inventory) ?? 0;
-  const productId = body.product_id?.trim() ?? "";
-
-  if ((mode === "create" || mode === "update") && !productId) {
-    return jsonError("Flipkart Product ID (FSN) is required to create or update a listing.", 400);
-  }
+  const quickFields = QUICK_FIELDS[mode];
+  const rawEdits = body.edits && typeof body.edits === "object" ? body.edits : {};
+  const edits: ListingEdits = quickFields
+    ? Object.fromEntries(quickFields.map((key) => [key, rawEdits[key]]))
+    : rawEdits;
 
   try {
-    let apiRes: { data: Record<string, unknown>; status: number };
-
-    if (mode === "price") {
-      apiRes = await updateFlipkartListingPrice(account, {
-        sku,
-        mrp,
-        selling_price: sellingPrice,
-      });
-    } else if (mode === "inventory") {
-      apiRes = await updateFlipkartListingInventory(account, {
-        sku,
-        inventory,
-        location_id: body.location_id,
-      });
-    } else if (mode === "update") {
-      apiRes = await updateFlipkartListing(account, {
-        sku,
-        product_id: productId,
-        mrp,
-        selling_price: sellingPrice,
-        inventory,
-        location_id: body.location_id,
-        hsn: body.hsn?.trim(),
-        tax_code: body.tax_code?.trim(),
-        listing_status: body.listing_status === "INACTIVE" ? "INACTIVE" : "ACTIVE",
-        fulfillment_profile:
-          body.fulfillment_profile === "FBF" ? "FBF" : "NON_FBF",
-        dispatch_sla: parseOptionalInt(body.dispatch_sla) ?? 2,
-        shipping_provider:
-          body.shipping_provider === "SELLER" ? "SELLER" : "FLIPKART",
-        procurement_type:
-          body.procurement_type === "EXPRESS" || body.procurement_type === "DOMESTIC"
-            ? body.procurement_type
-            : "REGULAR",
-        package_name: body.package_name?.trim(),
-        length: parseOptionalNumber(body.length) ?? undefined,
-        breadth: parseOptionalNumber(body.breadth) ?? undefined,
-        height: parseOptionalNumber(body.height) ?? undefined,
-        weight: parseOptionalNumber(body.weight) ?? undefined,
-      });
-    } else {
-      apiRes = await createFlipkartListing(account, {
-        sku,
-        product_id: productId,
-        mrp,
-        selling_price: sellingPrice,
-        inventory,
-        location_id: body.location_id,
-        hsn: body.hsn?.trim(),
-        tax_code: body.tax_code?.trim(),
-        listing_status: body.listing_status === "INACTIVE" ? "INACTIVE" : "ACTIVE",
-        fulfillment_profile:
-          body.fulfillment_profile === "FBF" ? "FBF" : "NON_FBF",
-        dispatch_sla: parseOptionalInt(body.dispatch_sla) ?? 2,
-        shipping_provider:
-          body.shipping_provider === "SELLER" ? "SELLER" : "FLIPKART",
-        procurement_type:
-          body.procurement_type === "EXPRESS" || body.procurement_type === "DOMESTIC"
-            ? body.procurement_type
-            : "REGULAR",
-        package_name: body.package_name?.trim(),
-        length: parseOptionalNumber(body.length) ?? undefined,
-        breadth: parseOptionalNumber(body.breadth) ?? undefined,
-        height: parseOptionalNumber(body.height) ?? undefined,
-        weight: parseOptionalNumber(body.weight) ?? undefined,
-      });
+    const found = await prisma.sellerAccount.findFirst({
+      where: { id: accountId, userId: ctx.user.id },
+    });
+    if (!found) return jsonError("Seller account not found.", 404);
+    if (found.status === "paused") {
+      return jsonError(`"${found.accountName}" is paused. Activate it before publishing.`, 400);
     }
+    const account = await ensureValidFlipkartToken(found);
 
-    // Check Flipkart per-SKU error map if present in response
-    const skuResult = apiRes.data?.[sku] as Record<string, unknown> | undefined;
-    if (
-      skuResult &&
-      typeof skuResult === "object" &&
-      String(skuResult.status || "").toUpperCase() === "FAILURE"
-    ) {
+    // Always start from what is live now. For a create this also stops us overwriting:
+    // Flipkart's create call silently replaces a listing whose SKU already exists.
+    const live = (await fetchListingDetails(account, [sku])).available[sku] as
+      | FlipkartListingDetails
+      | undefined;
+    if (mode === "create" && live) {
       return jsonError(
-        `Flipkart rejected SKU "${sku}": ${JSON.stringify(skuResult.errors || skuResult)}`,
-        400,
-        { flipkartResponse: apiRes.data }
+        `SKU "${sku}" already exists in "${account.accountName}". Use Update to change it.`,
+        409,
+        { code: "SKU_EXISTS" }
       );
     }
+    if (mode !== "create" && !live) {
+      return jsonError(`SKU "${sku}" was not found in "${account.accountName}" on Flipkart.`, 404);
+    }
 
-    let resolvedTemplateId: string | null = null;
-    let resolvedTemplateCode = "";
-    if (body.template_id) {
-      const tpl = await prisma.listingTemplate.findFirst({
-        where: { id: body.template_id, userId: ctx.user.id },
+    const { details, errors } = applyListingEdits(live ?? {}, edits, sku);
+    const problems = [
+      ...errors,
+      ...(mode === "create" || mode === "update" ? validateListing(details) : []),
+      ...(mode === "price" ? [...validateProductId(details), ...validatePrice(details)] : []),
+      ...(mode === "inventory"
+        ? [
+            ...validateProductId(details),
+            ...(String(edits.inventory ?? "").trim() ? [] : ["Enter the new stock."]),
+            ...validateInventory(details),
+          ]
+        : []),
+      ...(mode === "status" && !["ACTIVE", "INACTIVE"].includes(details.listing_status ?? "")
+        ? ["Status must be ACTIVE or INACTIVE."]
+        : []),
+    ];
+    if (problems.length) {
+      return jsonError([...new Set(problems)].join(" "), 400, {
+        problems: [...new Set(problems)],
       });
-      if (tpl) {
-        resolvedTemplateId = tpl.id;
-        resolvedTemplateCode = tpl.templateCode;
+    }
+
+    const locationId = String(edits.location_id ?? "").trim() || undefined;
+    const response =
+      mode === "price"
+        ? await sendListingChange(account, "price", buildPricePayload(sku, details))
+        : mode === "inventory"
+          ? await sendListingChange(
+              account,
+              "inventory",
+              buildInventoryPayload(sku, details, locationId)
+            )
+          : await sendListingChange(
+              account,
+              mode === "create" ? "create" : "update",
+              buildListingPayload(sku, details, mode === "create" ? "create" : "update")
+            );
+
+    const result = readSkuResult(response, sku);
+    if (!result.ok) {
+      return jsonError(`Flipkart rejected "${sku}". ${result.messages.join(" ")}`, 422, {
+        problems: result.messages,
+      });
+    }
+
+    // From here the change is live, so a local failure must not look like a failed publish.
+    try {
+      const template =
+        mode === "create" && isUuid(String(body.template_id ?? ""))
+          ? await prisma.listingTemplate.findFirst({
+              where: { id: String(body.template_id), userId: ctx.user.id },
+            })
+          : null;
+      if (template) {
         await prisma.listingTemplate.update({
-          where: { id: tpl.id },
+          where: { id: template.id },
           data: { usageCount: { increment: 1 }, lastUsedAt: new Date() },
         });
       }
+      const existing = (await findLocalListings(ctx.user.id, account.id, [sku])).get(sku);
+      const title = String(body.product_title ?? "").trim();
+      const category = String(body.category ?? "").trim();
+      const saved = await saveFlipkartListing({
+        userId: ctx.user.id,
+        accountId: account.id,
+        sku,
+        details,
+        existing,
+        extra: {
+          ...(title ? { productTitle: title } : {}),
+          ...(category ? { category } : {}),
+          ...(template ? { templateId: template.id, templateCode: template.templateCode } : {}),
+        },
+      });
+      return jsonOk({ listing: serializeListing(saved), warnings: result.messages });
+    } catch {
+      return jsonError(
+        `Flipkart accepted the change to "${sku}", but it could not be saved here. Sync this SKU to bring it up to date.`,
+        500
+      );
     }
-
-    const existing = body.listing_db_id
-      ? await prisma.listing.findFirst({
-          where: { id: body.listing_db_id, userId: ctx.user.id },
-        })
-      : await prisma.listing.findFirst({
-          where: {
-            userId: ctx.user.id,
-            sellerAccountId: account.id,
-            sku,
-          },
-        });
-
-    const dbStatus = body.listing_status === "INACTIVE" ? "inactive" : "active";
-    const title =
-      body.product_title?.trim() ||
-      existing?.productTitle ||
-      `${sku}${productId ? ` (${productId})` : ""}`;
-
-    const packageDetails =
-      body.length && body.breadth && body.height && body.weight
-        ? {
-            name: body.package_name?.trim() || sku,
-            dimensions: {
-              length: Number(body.length),
-              breadth: Number(body.breadth),
-              height: Number(body.height),
-            },
-            weight: Number(body.weight),
-          }
-        : {};
-
-    const saved = existing
-      ? await prisma.listing.update({
-          where: { id: existing.id },
-          data: {
-            sellerAccountId: account.id,
-            ...(resolvedTemplateId
-              ? {
-                  templateId: resolvedTemplateId,
-                  templateCode: resolvedTemplateCode,
-                }
-              : {}),
-            ...(productId ? { flipkartListingId: productId } : {}),
-            productTitle: title,
-            ...(body.category ? { category: body.category.trim() } : {}),
-            ...(mode !== "inventory" ? { mrp, sellingPrice } : {}),
-            ...(mode !== "price" ? { stockQty: inventory } : {}),
-            ...(body.hsn !== undefined ? { hsn: body.hsn.trim() } : {}),
-            ...(body.tax_code !== undefined ? { taxCode: body.tax_code.trim() } : {}),
-            ...(body.fulfillment_profile
-              ? { fulfillmentProfile: body.fulfillment_profile }
-              : {}),
-            ...(body.dispatch_sla !== undefined
-              ? { dispatchSla: parseOptionalInt(body.dispatch_sla) }
-              : {}),
-            ...(body.shipping_provider
-              ? { shippingProvider: body.shipping_provider }
-              : {}),
-            ...(body.procurement_type
-              ? { procurementType: body.procurement_type }
-              : {}),
-            ...(body.location_id ? { locationId: body.location_id.trim() } : {}),
-            ...(Object.keys(packageDetails).length
-              ? { packageDetails: packageDetails as unknown as Prisma.InputJsonValue }
-              : {}),
-            apiRaw: apiRes.data as unknown as Prisma.InputJsonValue,
-            syncedFromApi: true,
-            ...(mode === "create" || mode === "update" ? { status: dbStatus } : {}),
-          },
-          include: {
-            sellerAccount: {
-              select: { id: true, accountName: true, sellerId: true },
-            },
-            template: {
-              select: { id: true, templateCode: true, name: true },
-            },
-          },
-        })
-      : await prisma.listing.create({
-          data: {
-            userId: ctx.user.id,
-            sellerAccountId: account.id,
-            templateId: resolvedTemplateId,
-            templateCode: resolvedTemplateCode,
-            flipkartListingId: productId,
-            sku,
-            productTitle: title,
-            category: body.category?.trim() ?? "",
-            mrp,
-            sellingPrice,
-            stockQty: inventory,
-            hsn: body.hsn?.trim() ?? "",
-            taxCode: body.tax_code?.trim() ?? "",
-            fulfillmentProfile: body.fulfillment_profile || "NON_FBF",
-            dispatchSla: parseOptionalInt(body.dispatch_sla) ?? 2,
-            shippingProvider: body.shipping_provider || "FLIPKART",
-            procurementType: body.procurement_type || "REGULAR",
-            locationId: body.location_id?.trim() || "WH",
-            packageDetails: packageDetails as unknown as Prisma.InputJsonValue,
-            apiRaw: apiRes.data as unknown as Prisma.InputJsonValue,
-            syncedFromApi: true,
-            status: dbStatus,
-          },
-          include: {
-            sellerAccount: {
-              select: { id: true, accountName: true, sellerId: true },
-            },
-            template: {
-              select: { id: true, templateCode: true, name: true },
-            },
-          },
-        });
-
-    return jsonOk({
-      ok: true,
-      flipkartResponse: apiRes.data,
-      listing: serializeListing(saved),
-    });
   } catch (err) {
-    return jsonError(
-      err instanceof Error ? err.message : "Flipkart Listing API call failed.",
-      400
-    );
+    return jsonError(err instanceof Error ? err.message : "Could not reach Flipkart.", 502);
   }
 }

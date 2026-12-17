@@ -30,6 +30,13 @@ export async function PATCH(
   }
 
   try {
+    const existing = await prisma.listing.findUnique({ where: { id } });
+    if (existing?.syncedFromApi) {
+      return jsonError(
+        "This listing is live on Flipkart. Its owner must change the status through the Flipkart API.",
+        409
+      );
+    }
     const updated = await prisma.listing.update({
       where: { id },
       data: { status: body.status },

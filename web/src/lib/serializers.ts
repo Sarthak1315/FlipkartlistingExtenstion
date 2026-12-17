@@ -4,10 +4,9 @@ import type {
   SellerAccount as PrismaAccount,
 } from "@prisma/client";
 import { decryptSecret, maskSecret } from "./crypto";
+import { sanitizeListingDefaults } from "./flipkart-helpers";
 import type {
   CapturedField,
-  FlipkartAuthFlow,
-  FlipkartEnvironment,
   ListingRecord,
   ListingStatus,
   ListingTemplate,
@@ -25,13 +24,12 @@ export function serializeSellerAccount(row: PrismaAccount): SellerAccount {
     seller_id: row.sellerId,
     store_email: row.storeEmail,
     marketplace: row.marketplace,
-    environment: (row.environment === "sandbox" ? "sandbox" : "production") as FlipkartEnvironment,
-    auth_flow: (row.authFlow === "authorization_code"
-      ? "authorization_code"
-      : "client_credentials") as FlipkartAuthFlow,
+    auth_flow: row.authFlow === "authorization_code" ? "authorization_code" : "client_credentials",
     app_id: row.appId || "",
     has_app_secret: Boolean(plainSecret),
     app_secret_masked: plainSecret ? maskSecret(plainSecret) : "",
+    app_secret_unreadable: Boolean(row.appSecretEnc) && !plainSecret,
+    listing_defaults: sanitizeListingDefaults(row.listingDefaults),
     has_access_token: Boolean(row.accessTokenEnc),
     has_refresh_token: Boolean(row.refreshTokenEnc),
     token_expires_at: row.tokenExpiresAt ? row.tokenExpiresAt.toISOString() : null,

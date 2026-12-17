@@ -3,8 +3,9 @@ import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
 import { serializeListing } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/auth-server";
+import { getAuthenticatedContext, ownsSellerAccount } from "@/lib/auth-server";
 import {
+  extractApiFields,
   isUuid,
   normalizeTemplateCode,
   parseOptionalInt,
@@ -101,12 +102,44 @@ export async function POST(request: NextRequest) {
     return jsonError("product_title is required.", 400);
   }
 
+  const appliedFields = sanitizeCapturedFields(body.applied_fields);
+  // The extension cannot name Seller Hub's unlabelled inputs, so fill gaps from the form.
+  const captured = extractApiFields(appliedFields);
+  const sku = body.sku?.trim() || String(captured.sku ?? "");
+  const sellerAccountId = body.seller_account_id || null;
+  if (body.status === "qc_pending") {
+    // Sync finds a new product by account + SKU, so a pending item is useless without both.
+    if (!sellerAccountId) {
+      return jsonError("Select the Flipkart account this product was listed in.", 422, {
+        code: "ACCOUNT_REQUIRED",
+      });
+    }
+    if (!sku) {
+      return jsonError("Seller SKU is required so Sync can find this product.", 422, {
+        code: "SKU_REQUIRED",
+      });
+    }
+  }
+
   let resolvedTemplateId: string | null = body.template_id || null;
   let resolvedTemplateCode = body.template_code?.trim()
     ? normalizeTemplateCode(body.template_code)
     : "";
 
   try {
+    if (!(await ownsSellerAccount(ctx.user.id, sellerAccountId))) {
+      return jsonError("Seller account not found.", 404);
+    }
+    if (sku && sellerAccountId) {
+      const duplicate = await prisma.listing.findFirst({
+        where: { userId: ctx.user.id, sellerAccountId, sku },
+        select: { id: true },
+      });
+      if (duplicate) {
+        return jsonError(`SKU "${sku}" is already in Listed Items for this account.`, 409);
+      }
+    }
+
     if (resolvedTemplateId || resolvedTemplateCode) {
       const lookupValue = resolvedTemplateId || resolvedTemplateCode;
       const normalized = normalizeTemplateCode(lookupValue);
@@ -141,21 +174,22 @@ export async function POST(request: NextRequest) {
     const created = await prisma.listing.create({
       data: {
         userId: ctx.user.id,
-        sellerAccountId: body.seller_account_id || null,
+        sellerAccountId,
         templateId: resolvedTemplateId,
         templateCode: resolvedTemplateCode,
         flipkartListingId: body.flipkart_listing_id?.trim() ?? "",
-        sku: body.sku?.trim() ?? "",
+        sku,
         productTitle,
         category: body.category?.trim() ?? "",
-        mrp: parseOptionalNumber(body.mrp),
-        sellingPrice: parseOptionalNumber(body.selling_price),
-        stockQty: parseOptionalInt(body.stock_qty),
+        mrp: parseOptionalNumber(body.mrp) ?? parseOptionalNumber(captured.mrp),
+        sellingPrice:
+          parseOptionalNumber(body.selling_price) ?? parseOptionalNumber(captured.selling_price),
+        stockQty: parseOptionalInt(body.stock_qty) ?? parseOptionalInt(captured.inventory),
+        hsn: String(captured.hsn ?? ""),
+        taxCode: String(captured.tax_code ?? ""),
         status: listingStatus,
         listingUrl: body.listing_url?.trim() ?? "",
-        appliedFields: sanitizeCapturedFields(
-          body.applied_fields
-        ) as unknown as Prisma.InputJsonValue,
+        appliedFields: appliedFields as unknown as Prisma.InputJsonValue,
         notes: body.notes?.trim() ?? "",
       },
       include: {
