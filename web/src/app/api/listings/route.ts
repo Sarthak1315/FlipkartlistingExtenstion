@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const validStatuses = ["listed", "draft", "qc_pending", "failed", "archived"];
+    const validStatuses = ["listed", "active", "inactive", "draft", "qc_pending", "failed", "archived"];
     const listingStatus = validStatuses.includes(String(body.status))
       ? String(body.status)
       : "listed";

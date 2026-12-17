@@ -72,7 +72,7 @@ export async function PATCH(
       updates.stockQty = parseOptionalInt(body.stock_qty);
     }
     if (body.status !== undefined) {
-      const valid = ["listed", "draft", "qc_pending", "failed", "archived"];
+      const valid = ["listed", "active", "inactive", "draft", "qc_pending", "failed", "archived"];
       if (!valid.includes(body.status)) {
         return jsonError("Invalid status value.", 400);
       }

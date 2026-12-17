@@ -1,8 +1,9 @@
 import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
+import { getAuthenticatedContext } from "@/lib/auth-server";
+import { encryptSecret } from "@/lib/crypto";
 import { prisma } from "@/lib/prisma";
 import { serializeSellerAccount } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/auth-server";
 
 export async function OPTIONS() {
   return handleOptions();
@@ -23,6 +24,10 @@ export async function PATCH(
     seller_id?: string;
     store_email?: string;
     marketplace?: string;
+    environment?: string;
+    auth_flow?: string;
+    app_id?: string;
+    app_secret?: string;
     is_default?: boolean;
     status?: "active" | "paused";
     notes?: string;
@@ -59,6 +64,19 @@ export async function PATCH(
     if (body.store_email !== undefined) updates.storeEmail = body.store_email.trim();
     if (body.marketplace !== undefined) {
       updates.marketplace = body.marketplace.trim() || "flipkart_in";
+    }
+    if (body.environment !== undefined) {
+      updates.environment = body.environment === "sandbox" ? "sandbox" : "production";
+    }
+    if (body.auth_flow !== undefined) {
+      updates.authFlow =
+        body.auth_flow === "authorization_code"
+          ? "authorization_code"
+          : "client_credentials";
+    }
+    if (body.app_id !== undefined) updates.appId = body.app_id.trim();
+    if (body.app_secret !== undefined && body.app_secret.trim() !== "") {
+      updates.appSecretEnc = encryptSecret(body.app_secret.trim());
     }
     if (body.is_default !== undefined) updates.isDefault = Boolean(body.is_default);
     if (body.status !== undefined) {

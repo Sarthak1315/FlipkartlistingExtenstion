@@ -1,12 +1,11 @@
--- Flipkart Listing Extension & Online Dashboard Schema (Direct PostgreSQL / Prisma)
+-- Flipkart Listing Extension & Official Marketplace Seller API Schema
 -- Target PostgreSQL schema: flipkart_listing_extenstion
--- Safe, idempotent migration script (preserves existing user/template/listing data)
+-- Safe, idempotent migration script (preserves existing data)
 
 create extension if not exists "pgcrypto";
 
 create schema if not exists flipkart_listing_extenstion;
 
--- Helper to generate short, human-friendly Template IDs like TPL-7K9M2X
 create or replace function flipkart_listing_extenstion.generate_template_code()
 returns text
 language plpgsql
@@ -23,7 +22,6 @@ begin
 end;
 $$;
 
--- Trigger helper to keep updated_at fresh
 create or replace function flipkart_listing_extenstion.set_updated_at()
 returns trigger
 language plpgsql
@@ -34,7 +32,7 @@ begin
 end;
 $$;
 
--- 1. Users (Direct Prisma Auth inside flipkart_listing_extenstion)
+-- 1. Users
 create table if not exists flipkart_listing_extenstion.users (
   id uuid primary key default gen_random_uuid(),
   email text not null unique,
@@ -47,7 +45,6 @@ create table if not exists flipkart_listing_extenstion.users (
   updated_at timestamptz not null default now()
 );
 
--- Non-destructive column additions for existing databases
 alter table flipkart_listing_extenstion.users
   add column if not exists username text;
 alter table flipkart_listing_extenstion.users
@@ -78,7 +75,7 @@ create trigger trg_users_updated_at
   before update on flipkart_listing_extenstion.users
   for each row execute function flipkart_listing_extenstion.set_updated_at();
 
--- 2. Seller Accounts (Multiple Flipkart Seller Hub accounts per user)
+-- 2. Seller Accounts (Flipkart Seller accounts + encrypted Official API credentials & OAuth tokens)
 create table if not exists flipkart_listing_extenstion.seller_accounts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references flipkart_listing_extenstion.users(id) on delete cascade,
@@ -86,12 +83,46 @@ create table if not exists flipkart_listing_extenstion.seller_accounts (
   seller_id text not null default '',
   store_email text not null default '',
   marketplace text not null default 'flipkart_in',
+  environment text not null default 'production',
+  auth_flow text not null default 'client_credentials',
+  app_id text not null default '',
+  app_secret_enc text not null default '',
+  access_token_enc text not null default '',
+  refresh_token_enc text not null default '',
+  token_expires_at timestamptz,
+  refresh_expires_at timestamptz,
+  token_scope text not null default '',
+  last_synced_at timestamptz,
+  last_api_error text not null default '',
   is_default boolean not null default false,
   status text not null default 'active' check (status in ('active', 'paused')),
   notes text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists environment text not null default 'production';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists auth_flow text not null default 'client_credentials';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists app_id text not null default '';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists app_secret_enc text not null default '';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists access_token_enc text not null default '';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists refresh_token_enc text not null default '';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists token_expires_at timestamptz;
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists refresh_expires_at timestamptz;
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists token_scope text not null default '';
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists last_synced_at timestamptz;
+alter table flipkart_listing_extenstion.seller_accounts
+  add column if not exists last_api_error text not null default '';
 
 create index if not exists idx_seller_accounts_user_id
   on flipkart_listing_extenstion.seller_accounts(user_id);
@@ -101,7 +132,7 @@ create trigger trg_seller_accounts_updated_at
   before update on flipkart_listing_extenstion.seller_accounts
   for each row execute function flipkart_listing_extenstion.set_updated_at();
 
--- 3. Saved Listing Templates (Created via Chrome Extension capture or Web Dashboard)
+-- 3. Saved Listing Templates
 create table if not exists flipkart_listing_extenstion.listing_templates (
   id uuid primary key default gen_random_uuid(),
   template_code text not null unique default flipkart_listing_extenstion.generate_template_code(),
@@ -131,7 +162,7 @@ create trigger trg_listing_templates_updated_at
   before update on flipkart_listing_extenstion.listing_templates
   for each row execute function flipkart_listing_extenstion.set_updated_at();
 
--- 4. All Listed & Draft Listings (Tracked whenever a template is reused or manually logged)
+-- 4. All Listed & Synced Listings (Official Flipkart Listings v3 + Template Tracking)
 create table if not exists flipkart_listing_extenstion.listings (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references flipkart_listing_extenstion.users(id) on delete cascade,
@@ -139,13 +170,24 @@ create table if not exists flipkart_listing_extenstion.listings (
   template_id uuid references flipkart_listing_extenstion.listing_templates(id) on delete set null,
   template_code text not null default '',
   flipkart_listing_id text not null default '',
+  listing_id text not null default '',
   sku text not null default '',
   product_title text not null,
   category text not null default '',
   mrp numeric(12, 2),
   selling_price numeric(12, 2),
   stock_qty integer,
-  status text not null default 'listed' check (status in ('listed', 'draft', 'qc_pending', 'failed', 'archived')),
+  hsn text not null default '',
+  tax_code text not null default '',
+  fulfillment_profile text not null default 'NON_FBF',
+  dispatch_sla integer,
+  shipping_provider text not null default 'FLIPKART',
+  procurement_type text not null default 'REGULAR',
+  location_id text not null default '',
+  package_details jsonb not null default '{}'::jsonb,
+  api_raw jsonb not null default '{}'::jsonb,
+  synced_from_api boolean not null default false,
+  status text not null default 'listed' check (status in ('listed', 'draft', 'qc_pending', 'failed', 'archived', 'active', 'inactive')),
   listing_url text not null default '',
   applied_fields jsonb not null default '[]'::jsonb,
   notes text not null default '',
@@ -153,6 +195,35 @@ create table if not exists flipkart_listing_extenstion.listings (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table flipkart_listing_extenstion.listings
+  add column if not exists listing_id text not null default '';
+alter table flipkart_listing_extenstion.listings
+  add column if not exists hsn text not null default '';
+alter table flipkart_listing_extenstion.listings
+  add column if not exists tax_code text not null default '';
+alter table flipkart_listing_extenstion.listings
+  add column if not exists fulfillment_profile text not null default 'NON_FBF';
+alter table flipkart_listing_extenstion.listings
+  add column if not exists dispatch_sla integer;
+alter table flipkart_listing_extenstion.listings
+  add column if not exists shipping_provider text not null default 'FLIPKART';
+alter table flipkart_listing_extenstion.listings
+  add column if not exists procurement_type text not null default 'REGULAR';
+alter table flipkart_listing_extenstion.listings
+  add column if not exists location_id text not null default '';
+alter table flipkart_listing_extenstion.listings
+  add column if not exists package_details jsonb not null default '{}'::jsonb;
+alter table flipkart_listing_extenstion.listings
+  add column if not exists api_raw jsonb not null default '{}'::jsonb;
+alter table flipkart_listing_extenstion.listings
+  add column if not exists synced_from_api boolean not null default false;
+
+alter table flipkart_listing_extenstion.listings
+  drop constraint if exists listings_status_check;
+alter table flipkart_listing_extenstion.listings
+  add constraint listings_status_check
+  check (status in ('listed', 'draft', 'qc_pending', 'failed', 'archived', 'active', 'inactive'));
 
 create index if not exists idx_listings_user_id
   on flipkart_listing_extenstion.listings(user_id);
@@ -162,6 +233,8 @@ create index if not exists idx_listings_seller_account
   on flipkart_listing_extenstion.listings(seller_account_id);
 create index if not exists idx_listings_status
   on flipkart_listing_extenstion.listings(status);
+create index if not exists idx_listings_sku
+  on flipkart_listing_extenstion.listings(sku);
 
 drop trigger if exists trg_listings_updated_at on flipkart_listing_extenstion.listings;
 create trigger trg_listings_updated_at

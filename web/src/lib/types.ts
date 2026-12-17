@@ -48,6 +48,8 @@ export interface TemplateSummary {
 }
 
 export type SellerAccountStatus = "active" | "paused";
+export type FlipkartEnvironment = "production" | "sandbox";
+export type FlipkartAuthFlow = "client_credentials" | "authorization_code";
 
 export interface SellerAccount {
   id: string;
@@ -56,6 +58,18 @@ export interface SellerAccount {
   seller_id: string;
   store_email: string;
   marketplace: string;
+  environment: FlipkartEnvironment;
+  auth_flow: FlipkartAuthFlow;
+  app_id: string;
+  has_app_secret: boolean;
+  app_secret_masked: string;
+  has_access_token: boolean;
+  has_refresh_token: boolean;
+  token_expires_at: string | null;
+  refresh_expires_at: string | null;
+  token_scope: string;
+  last_synced_at: string | null;
+  last_api_error: string;
   is_default: boolean;
   status: SellerAccountStatus;
   notes: string;
@@ -81,7 +95,14 @@ export interface ListingTemplate {
   seller_accounts?: Pick<SellerAccount, "id" | "account_name" | "seller_id"> | null;
 }
 
-export type ListingStatus = "listed" | "draft" | "qc_pending" | "failed" | "archived";
+export type ListingStatus =
+  | "listed"
+  | "active"
+  | "inactive"
+  | "draft"
+  | "qc_pending"
+  | "failed"
+  | "archived";
 
 export interface ListingRecord {
   id: string;
@@ -90,12 +111,23 @@ export interface ListingRecord {
   template_id: string | null;
   template_code: string;
   flipkart_listing_id: string;
+  listing_id: string;
   sku: string;
   product_title: string;
   category: string;
   mrp: number | null;
   selling_price: number | null;
   stock_qty: number | null;
+  hsn: string;
+  tax_code: string;
+  fulfillment_profile: string;
+  dispatch_sla: number | null;
+  shipping_provider: string;
+  procurement_type: string;
+  location_id: string;
+  package_details: Record<string, unknown>;
+  api_raw: Record<string, unknown>;
+  synced_from_api: boolean;
   status: ListingStatus;
   listing_url: string;
   applied_fields: CapturedField[];

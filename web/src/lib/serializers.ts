@@ -3,8 +3,11 @@ import type {
   ListingTemplate as PrismaTemplate,
   SellerAccount as PrismaAccount,
 } from "@prisma/client";
+import { decryptSecret, maskSecret } from "./crypto";
 import type {
   CapturedField,
+  FlipkartAuthFlow,
+  FlipkartEnvironment,
   ListingRecord,
   ListingStatus,
   ListingTemplate,
@@ -14,6 +17,7 @@ import type {
 } from "./types";
 
 export function serializeSellerAccount(row: PrismaAccount): SellerAccount {
+  const plainSecret = decryptSecret(row.appSecretEnc || "");
   return {
     id: row.id,
     user_id: row.userId,
@@ -21,6 +25,22 @@ export function serializeSellerAccount(row: PrismaAccount): SellerAccount {
     seller_id: row.sellerId,
     store_email: row.storeEmail,
     marketplace: row.marketplace,
+    environment: (row.environment === "sandbox" ? "sandbox" : "production") as FlipkartEnvironment,
+    auth_flow: (row.authFlow === "authorization_code"
+      ? "authorization_code"
+      : "client_credentials") as FlipkartAuthFlow,
+    app_id: row.appId || "",
+    has_app_secret: Boolean(plainSecret),
+    app_secret_masked: plainSecret ? maskSecret(plainSecret) : "",
+    has_access_token: Boolean(row.accessTokenEnc),
+    has_refresh_token: Boolean(row.refreshTokenEnc),
+    token_expires_at: row.tokenExpiresAt ? row.tokenExpiresAt.toISOString() : null,
+    refresh_expires_at: row.refreshExpiresAt
+      ? row.refreshExpiresAt.toISOString()
+      : null,
+    token_scope: row.tokenScope || "",
+    last_synced_at: row.lastSyncedAt ? row.lastSyncedAt.toISOString() : null,
+    last_api_error: row.lastApiError || "",
     is_default: row.isDefault,
     status: (row.status === "paused" ? "paused" : "active") as SellerAccountStatus,
     notes: row.notes,
@@ -75,12 +95,31 @@ export function serializeListing(
     template_id: row.templateId,
     template_code: row.templateCode,
     flipkart_listing_id: row.flipkartListingId,
+    listing_id: row.listingId || "",
     sku: row.sku,
     product_title: row.productTitle,
     category: row.category,
     mrp: row.mrp !== null ? Number(row.mrp) : null,
     selling_price: row.sellingPrice !== null ? Number(row.sellingPrice) : null,
     stock_qty: row.stockQty,
+    hsn: row.hsn || "",
+    tax_code: row.taxCode || "",
+    fulfillment_profile: row.fulfillmentProfile || "NON_FBF",
+    dispatch_sla: row.dispatchSla,
+    shipping_provider: row.shippingProvider || "FLIPKART",
+    procurement_type: row.procurementType || "REGULAR",
+    location_id: row.locationId || "",
+    package_details:
+      row.packageDetails &&
+      typeof row.packageDetails === "object" &&
+      !Array.isArray(row.packageDetails)
+        ? (row.packageDetails as Record<string, unknown>)
+        : {},
+    api_raw:
+      row.apiRaw && typeof row.apiRaw === "object" && !Array.isArray(row.apiRaw)
+        ? (row.apiRaw as Record<string, unknown>)
+        : {},
+    synced_from_api: Boolean(row.syncedFromApi),
     status: row.status as ListingStatus,
     listing_url: row.listingUrl,
     applied_fields: Array.isArray(row.appliedFields)

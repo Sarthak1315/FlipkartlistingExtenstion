@@ -3,7 +3,11 @@ import { ListingsClient } from "@/components/ListingsClient";
 import { SetupBanner } from "@/components/SetupBanner";
 import { requireUser } from "@/lib/auth-guard";
 import { prisma } from "@/lib/prisma";
-import { serializeListing, serializeSellerAccount } from "@/lib/serializers";
+import {
+  serializeListing,
+  serializeSellerAccount,
+  serializeTemplate,
+} from "@/lib/serializers";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +41,11 @@ export default async function ListingsPage() {
     }),
     prisma.listingTemplate.findMany({
       where: { userId: user.id },
-      select: { id: true, templateCode: true, name: true },
+      include: {
+        sellerAccount: {
+          select: { id: true, accountName: true, sellerId: true },
+        },
+      },
       orderBy: { updatedAt: "desc" },
     }),
   ]);
@@ -47,11 +55,7 @@ export default async function ListingsPage() {
       <ListingsClient
         initialListings={listingsRows.map(serializeListing)}
         accounts={accountsRows.map(serializeSellerAccount)}
-        templates={templatesRows.map((t) => ({
-          id: t.id,
-          template_code: t.templateCode,
-          name: t.name,
-        }))}
+        templates={templatesRows.map(serializeTemplate)}
       />
     </AppShell>
   );

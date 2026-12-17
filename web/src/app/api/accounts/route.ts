@@ -1,8 +1,9 @@
 import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
+import { getAuthenticatedContext } from "@/lib/auth-server";
+import { encryptSecret } from "@/lib/crypto";
 import { prisma } from "@/lib/prisma";
 import { serializeSellerAccount } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/auth-server";
 
 export async function OPTIONS() {
   return handleOptions();
@@ -36,6 +37,10 @@ export async function POST(request: NextRequest) {
     seller_id?: string;
     store_email?: string;
     marketplace?: string;
+    environment?: string;
+    auth_flow?: string;
+    app_id?: string;
+    app_secret?: string;
     is_default?: boolean;
     status?: "active" | "paused";
     notes?: string;
@@ -69,6 +74,15 @@ export async function POST(request: NextRequest) {
         sellerId: body.seller_id?.trim() ?? "",
         storeEmail: body.store_email?.trim() ?? "",
         marketplace: body.marketplace?.trim() || "flipkart_in",
+        environment: body.environment === "sandbox" ? "sandbox" : "production",
+        authFlow:
+          body.auth_flow === "authorization_code"
+            ? "authorization_code"
+            : "client_credentials",
+        appId: body.app_id?.trim() ?? "",
+        appSecretEnc: body.app_secret?.trim()
+          ? encryptSecret(body.app_secret.trim())
+          : "",
         isDefault,
         status: body.status === "paused" ? "paused" : "active",
         notes: body.notes?.trim() ?? "",

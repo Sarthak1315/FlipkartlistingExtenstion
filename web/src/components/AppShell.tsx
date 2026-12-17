@@ -25,7 +25,7 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/templates", label: "Saved Templates", icon: FileText },
   { href: "/listings", label: "Listed Items", icon: ListChecks },
-  { href: "/accounts", label: "Account Management", icon: Store },
+  { href: "/accounts", label: "Accounts & API Settings", icon: Store },
 ];
 
 export function AppShell({
