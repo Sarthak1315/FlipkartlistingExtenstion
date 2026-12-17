@@ -1,17 +1,20 @@
-import { createClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
+import {
+  isDatabaseConfigured,
+  signSessionToken,
+  verifyPassword,
+} from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { serializeSellerAccount } from "@/lib/serializers";
-import { getSupabaseConfig, isSupabaseConfigured } from "@/lib/supabase/config";
 
 export async function OPTIONS() {
   return handleOptions();
 }
 
 export async function POST(request: NextRequest) {
-  if (!isSupabaseConfigured()) {
-    return jsonError("Supabase is not configured on this server.", 503);
+  if (!isDatabaseConfigured()) {
+    return jsonError("DATABASE_URL is not configured on this server.", 503);
   }
 
   let body: { email?: string; password?: string };
@@ -21,42 +24,42 @@ export async function POST(request: NextRequest) {
     return jsonError("Invalid JSON body.", 400);
   }
 
-  const email = body.email?.trim();
-  const password = body.password;
+  const email = body.email?.trim().toLowerCase();
+  const password = body.password ?? "";
 
   if (!email || !password) {
     return jsonError("Email and password are required.", 400);
   }
 
-  const { url, anonKey } = getSupabaseConfig();
-  const supabase = createClient(url, anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  try {
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return jsonError("Invalid email or password.", 401);
+    }
 
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
+    const { token, expiresAt } = signSessionToken({
+      id: user.id,
+      email: user.email,
+    });
 
-  if (error || !data.session || !data.user) {
-    return jsonError(error?.message || "Invalid email or password.", 401);
+    const sellerAccounts = await prisma.sellerAccount.findMany({
+      where: { userId: user.id },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+    });
+
+    return jsonOk({
+      user: {
+        id: user.id,
+        email: user.email,
+      },
+      session: {
+        access_token: token,
+        refresh_token: token,
+        expires_at: expiresAt,
+      },
+      seller_accounts: sellerAccounts.map(serializeSellerAccount),
+    });
+  } catch (err) {
+    return jsonError(err instanceof Error ? err.message : "Sign in failed.", 500);
   }
-
-  const sellerAccounts = await prisma.sellerAccount.findMany({
-    where: { userId: data.user.id },
-    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-  });
-
-  return jsonOk({
-    user: {
-      id: data.user.id,
-      email: data.user.email,
-    },
-    session: {
-      access_token: data.session.access_token,
-      refresh_token: data.session.refresh_token,
-      expires_at: data.session.expires_at,
-    },
-    seller_accounts: sellerAccounts.map(serializeSellerAccount),
-  });
 }

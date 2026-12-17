@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Layers, Loader2 } from "lucide-react";
 import { useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -18,13 +17,17 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const supabase = createClient();
-      const { error: authErr } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
       });
-      if (authErr) {
-        setError(authErr.message);
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Invalid email or password.");
         return;
       }
       router.push("/dashboard");

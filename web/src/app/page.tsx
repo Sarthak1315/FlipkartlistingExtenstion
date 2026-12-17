@@ -9,16 +9,17 @@ import {
   Store,
 } from "lucide-react";
 import { SetupBanner } from "@/components/SetupBanner";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { isDatabaseConfigured } from "@/lib/auth";
+import { getCurrentSessionUser } from "@/lib/auth-server";
+
+export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const configured = isSupabaseConfigured();
+  const configured = isDatabaseConfigured();
 
   if (configured) {
-    const supabase = await createServerSupabaseClient();
-    const { data } = (await supabase?.auth.getUser()) ?? { data: { user: null } };
-    if (data.user) {
+    const user = await getCurrentSessionUser();
+    if (user) {
       redirect("/dashboard");
     }
   }

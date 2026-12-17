@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Layers, Loader2 } from "lucide-react";
 import { useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -12,45 +11,30 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [storeName, setStoreName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setInfo(null);
     setLoading(true);
     try {
-      const supabase = createClient();
-      const { data, error: signUpErr } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          store_name: storeName.trim(),
+        }),
       });
-      if (signUpErr) {
-        setError(signUpErr.message);
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Failed to create account.");
         return;
       }
 
-      if (data.session && storeName.trim()) {
-        await fetch("/api/accounts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            account_name: storeName.trim(),
-            store_email: email.trim(),
-            is_default: true,
-          }),
-        });
-      }
-
-      if (data.session) {
-        router.push("/dashboard");
-        router.refresh();
-      } else {
-        setInfo(
-          "Account created! Check your email inbox to confirm your address, then sign in."
-        );
-      }
+      router.push("/dashboard");
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create account.");
     } finally {
@@ -80,11 +64,6 @@ export default function SignupPage() {
         {error && (
           <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
             {error}
-          </div>
-        )}
-        {info && (
-          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
-            {info}
           </div>
         )}
 

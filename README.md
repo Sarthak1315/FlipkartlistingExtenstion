@@ -11,27 +11,19 @@ Save a Flipkart Seller Hub listing template once into your online Supabase Postg
 
 ---
 
-## 1. Setup Supabase Database
+## 1. Configure Direct Prisma + PostgreSQL (`flipkart_listing_extenstion`)
 
-1. Create a project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor** in your Supabase Dashboard, paste the contents of `supabase/schema.sql`, and click **Run**.
-3. Go to **Project Settings → API** and copy your **Project URL** and **anon public key**.
-
----
-
-## 2. Configure & Run Online Web App (`web/`)
-
-1. Copy `web/.env.example` to `web/.env.local` (for Next.js) and `web/.env` (for Prisma CLI `DATABASE_URL` / `DIRECT_URL`), and fill in your Supabase credentials (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and your Postgres `[YOUR-PASSWORD]`).
-2. Install dependencies & generate the Prisma client:
+1. Copy `web/.env.example` to `web/.env` and `web/.env.local`, and fill in your PostgreSQL `DATABASE_URL`, `DIRECT_URL`, and `AUTH_SECRET`.
+2. Install dependencies, apply the schema, and generate the Prisma Client:
    ```bash
    cd web
    npm install
+   npx prisma db execute --file "../supabase/schema.sql" --schema "prisma/schema.prisma"
    npx prisma generate
    npm run dev
    ```
-   *(If you haven't run `supabase/schema.sql` yet, you can still run `supabase/schema.sql` for RLS policies + `TPL-XXXXXX` generator, and manage schema changes with `npx prisma db push`.)*
 3. Open `http://localhost:3000`, create an account at `/signup`, and add your Flipkart Seller stores in **Account Management** (`/accounts`).
-4. **Deploy Online (Vercel)**: Deploy `web/` to Vercel, set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel Environment Variables, and copy your live `https://your-app.vercel.app` URL.
+4. **Deploy Online (Vercel)**: Deploy `web/` to Vercel and set `DATABASE_URL`, `DIRECT_URL`, and `AUTH_SECRET` in Vercel Environment Variables.
 
 ---
 

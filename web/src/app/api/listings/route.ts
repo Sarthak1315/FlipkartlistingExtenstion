@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { handleOptions, jsonError, jsonOk } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
 import { serializeListing } from "@/lib/serializers";
-import { getAuthenticatedContext } from "@/lib/supabase/server";
+import { getAuthenticatedContext } from "@/lib/auth-server";
 import {
   isUuid,
   normalizeTemplateCode,

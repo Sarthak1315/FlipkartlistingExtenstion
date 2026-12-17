@@ -8,9 +8,9 @@ import { serializeSellerAccount, serializeTemplate } from "@/lib/serializers";
 export const dynamic = "force-dynamic";
 
 export default async function TemplatesPage() {
-  const { configured, user, supabase } = await requireUser();
+  const { configured, user } = await requireUser();
 
-  if (!configured || !user || !supabase) {
+  if (!configured || !user) {
     return (
       <div className="mx-auto max-w-4xl p-6">
         <SetupBanner />

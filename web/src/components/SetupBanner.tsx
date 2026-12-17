@@ -7,22 +7,24 @@ export function SetupBanner() {
         <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
         <div className="space-y-2 text-sm">
           <p className="font-display text-base font-bold">
-            Supabase configuration required
+            PostgreSQL database connection required
           </p>
           <p className="text-amber-900">
-            Connect your Supabase project to enable login, template persistence, seller accounts, and listing history:
+            Configure your PostgreSQL connection for Prisma to enable login, template persistence, seller accounts, and listing history:
           </p>
           <ol className="list-decimal space-y-1 pl-5 text-xs leading-relaxed text-amber-900">
             <li>
-              Run <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">supabase/schema.sql</code> in your Supabase SQL Editor.
+              Copy <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">web/.env.example</code> to{" "}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">web/.env</code> and{" "}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">web/.env.local</code>, and set{" "}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">DATABASE_URL</code>,{" "}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">DIRECT_URL</code>, and{" "}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">AUTH_SECRET</code>.
             </li>
             <li>
-              Copy <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">web/.env.example</code> to{" "}
-              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">web/.env.local</code> and add{" "}
-              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.
+              Run <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">npx prisma db execute --file ../supabase/schema.sql --schema prisma/schema.prisma</code> inside <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">web/</code>.
             </li>
-            <li>Restart the Next.js server (or add the same environment variables on Vercel).</li>
+            <li>Restart the Next.js server (or set the same env vars on Vercel).</li>
           </ol>
         </div>
       </div>

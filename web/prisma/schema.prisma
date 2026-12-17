@@ -9,6 +9,23 @@ datasource db {
   schemas   = ["flipkart_listing_extenstion"]
 }
 
+model User {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email          String            @unique
+  passwordHash   String            @map("password_hash")
+  fullName       String            @default("") @map("full_name")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sellerAccounts SellerAccount[]
+  templates      ListingTemplate[]
+  listings       Listing[]
+
+  @@index([email], map: "idx_users_email")
+  @@map("users")
+  @@schema("flipkart_listing_extenstion")
+}
+
 model SellerAccount {
   id          String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId      String            @map("user_id") @db.Uuid
@@ -22,6 +39,7 @@ model SellerAccount {
   createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   templates   ListingTemplate[]
   listings    Listing[]
 
@@ -46,6 +64,7 @@ model ListingTemplate {
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   sellerAccount   SellerAccount? @relation(fields: [sellerAccountId], references: [id], onDelete: SetNull)
   listings        Listing[]
 
@@ -77,6 +96,7 @@ model Listing {
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   sellerAccount     SellerAccount?   @relation(fields: [sellerAccountId], references: [id], onDelete: SetNull)
   template          ListingTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
 

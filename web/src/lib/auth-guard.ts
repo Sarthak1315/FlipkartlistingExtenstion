@@ -1,18 +1,14 @@
 import { redirect } from "next/navigation";
-import { isSupabaseConfigured } from "./supabase/config";
-import { createServerSupabaseClient } from "./supabase/server";
+import { isDatabaseConfigured } from "./auth";
+import { getCurrentSessionUser } from "./auth-server";
 
 export async function requireUser() {
-  if (!isSupabaseConfigured()) {
-    return { configured: false as const, user: null, supabase: null };
+  if (!isDatabaseConfigured()) {
+    return { configured: false as const, user: null };
   }
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) {
-    return { configured: false as const, user: null, supabase: null };
-  }
-  const { data } = await supabase.auth.getUser();
-  if (!data.user) {
+  const user = await getCurrentSessionUser();
+  if (!user) {
     redirect("/login");
   }
-  return { configured: true as const, user: data.user, supabase };
+  return { configured: true as const, user };
 }

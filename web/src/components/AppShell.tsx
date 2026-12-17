@@ -13,7 +13,6 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 
 interface AppShellProps {
   userEmail: string;
@@ -36,8 +35,7 @@ export function AppShell({ userEmail, children }: AppShellProps) {
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
+      await fetch("/api/auth/logout", { method: "POST" });
       router.push("/login");
       router.refresh();
     } finally {
