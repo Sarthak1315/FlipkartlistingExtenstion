@@ -57,7 +57,7 @@
               id="login-email"
               type="text"
               required
-              placeholder="seller@company.com or SARTHAK"
+              placeholder="Email or User ID"
             />
           </label>
           <label class="field">
@@ -193,7 +193,7 @@
             <div class="grid-2">
               <label class="field">
                 <span>SKU</span>
-                <input id="log-sku" type="text" class="mono" placeholder="SKU-001" />
+                <input id="log-sku" type="text" class="mono" required placeholder="SKU-001" />
               </label>
               <label class="field">
                 <span>Flipkart FSN / ID</span>
@@ -213,8 +213,8 @@
               <label class="field">
                 <span>Status</span>
                 <select id="log-status">
+                  <option value="qc_pending">Waiting for approval</option>
                   <option value="listed">Listed</option>
-                  <option value="qc_pending">QC Pending</option>
                   <option value="draft">Draft</option>
                 </select>
               </label>

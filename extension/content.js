@@ -456,10 +456,12 @@
         setStatus("Fill or generate Product Title before logging.", "err");
         return;
       }
-      const logRes = await sendBg({
-        type: "LOG_LISTING",
-        payload: {
-          seller_account_id: stored.activeAccountId || null,
+      if (!stored.activeAccountId) {
+        setStatus("Choose your Flipkart account in the extension popup first.", "err");
+        return;
+      }
+      const payload = {
+          seller_account_id: stored.activeAccountId,
           template_id: stored.lastAppliedTemplate?.id || null,
           template_code: stored.lastAppliedTemplate?.template_code || "",
           flipkart_listing_id: summary.flipkart_listing_id || "",
@@ -469,11 +471,21 @@
           mrp: summary.mrp || null,
           selling_price: summary.selling_price || null,
           stock_qty: summary.stock_qty || null,
-          status: "listed",
+          // Flipkart still has to approve it. Sync in the web app fills in the FSN later.
+          status: "qc_pending",
           listing_url: window.location.href,
           applied_fields: fields,
-        },
-      });
+      };
+      let logRes = await sendBg({ type: "LOG_LISTING", payload });
+      if (!logRes.ok && logRes.code === "SKU_REQUIRED") {
+        // The SKU is only on the price tab, so it can't be read from the other tabs.
+        const sku = window.prompt("Enter the Seller SKU you used for this listing:");
+        if (!sku || !sku.trim()) {
+          setStatus("Not logged. The SKU is needed to sync this listing.", "err");
+          return;
+        }
+        logRes = await sendBg({ type: "LOG_LISTING", payload: { ...payload, sku: sku.trim() } });
+      }
       if (!logRes.ok) {
         setStatus(logRes.error || "Failed to log listing.", "err");
         return;

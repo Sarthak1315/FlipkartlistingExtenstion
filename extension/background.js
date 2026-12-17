@@ -72,7 +72,9 @@ async function apiRequest(path, options = {}, retried = false) {
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(json.error || `Request failed (${res.status})`);
+    const error = new Error(json.error || `Request failed (${res.status})`);
+    error.code = json.code || "";
+    throw error;
   }
   return json;
 }
@@ -259,6 +261,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       sendResponse({
         ok: false,
         error: err instanceof Error ? err.message : "Extension request failed.",
+        code: (err && err.code) || "",
       });
     }
   })();

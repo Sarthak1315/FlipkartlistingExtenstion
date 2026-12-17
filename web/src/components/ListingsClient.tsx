@@ -19,7 +19,11 @@ import type {
   ListingTemplate,
   SellerAccount,
 } from "@/lib/types";
+import { splitSkus } from "@/lib/flipkart-helpers";
+import { sendToFlipkart, syncFlipkartAccount } from "@/lib/sync-client";
 import { CopyIdBadge } from "./CopyIdBadge";
+import { PublishListingModal } from "./PublishListingModal";
+import { QuickEditModal } from "./QuickEditModal";
 
 interface ListingsClientProps {
   initialListings: ListingRecord[];
@@ -37,6 +41,9 @@ const STATUS_OPTIONS: ListingStatus[] = [
   "archived",
 ];
 
+/** Statuses you can set by hand. Active and inactive always come from Flipkart. */
+const LOCAL_STATUSES: ListingStatus[] = ["qc_pending", "listed", "draft", "failed", "archived"];
+
 const STATUS_BADGE: Record<string, string> = {
   active: "bg-emerald-50 text-emerald-700 border-emerald-200",
   listed: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -46,8 +53,6 @@ const STATUS_BADGE: Record<string, string> = {
   failed: "bg-red-50 text-red-700 border-red-200",
   archived: "bg-slate-100 text-slate-600 border-slate-200",
 };
-
-const TAX_CODE_OPTIONS = ["", "GST_0", "GST_3", "GST_5", "GST_12", "GST_18", "GST_28"];
 
 export function ListingsClient({
   initialListings,
@@ -70,46 +75,16 @@ export function ListingsClient({
   // Modals
   const [inspectItem, setInspectItem] = useState<ListingRecord | null>(null);
   const [showAdd, setShowAdd] = useState(false);
-  const [showPublish, setShowPublish] = useState(false);
-
-  // Publish to Flipkart API modal state
-  const [pubAccountId, setPubAccountId] = useState(
-    accounts.find((a) => a.is_default)?.id ?? accounts[0]?.id ?? ""
-  );
-  const [pubTemplateId, setPubTemplateId] = useState("");
-  const [pubListingDbId, setPubListingDbId] = useState<string | null>(null);
-  const [pubMode, setPubMode] = useState<"create" | "update" | "price" | "inventory">(
-    "create"
-  );
-  const [pubSku, setPubSku] = useState("");
-  const [pubProductId, setPubProductId] = useState("");
-  const [pubTitle, setPubTitle] = useState("");
-  const [pubCategory, setPubCategory] = useState("");
-  const [pubMrp, setPubMrp] = useState("");
-  const [pubSellingPrice, setPubSellingPrice] = useState("");
-  const [pubInventory, setPubInventory] = useState("10");
-  const [pubLocationId, setPubLocationId] = useState("WH");
-  const [pubHsn, setPubHsn] = useState("");
-  const [pubTaxCode, setPubTaxCode] = useState("GST_18");
-  const [pubListingStatus, setPubListingStatus] = useState<"ACTIVE" | "INACTIVE">(
-    "ACTIVE"
-  );
-  const [pubFulfillmentProfile, setPubFulfillmentProfile] = useState<
-    "NON_FBF" | "FBF"
-  >("NON_FBF");
-  const [pubDispatchSla, setPubDispatchSla] = useState("2");
-  const [pubShippingProvider, setPubShippingProvider] = useState<
-    "FLIPKART" | "SELLER"
-  >("FLIPKART");
-  const [pubProcurementType, setPubProcurementType] = useState<
-    "REGULAR" | "EXPRESS" | "DOMESTIC"
-  >("REGULAR");
-  const [pubLength, setPubLength] = useState("");
-  const [pubBreadth, setPubBreadth] = useState("");
-  const [pubHeight, setPubHeight] = useState("");
-  const [pubWeight, setPubWeight] = useState("");
-  const [publishing, setPublishing] = useState(false);
-  const [pubError, setPubError] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState<{
+    mode: "create" | "update";
+    accountId: string;
+    source: ListingRecord | null;
+  } | null>(null);
+  const [quickEdit, setQuickEdit] = useState<{
+    kind: "price" | "inventory";
+    item: ListingRecord;
+  } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   // Manual Log Listing modal state
   const [productTitle, setProductTitle] = useState("");
@@ -122,7 +97,7 @@ export function ListingsClient({
   const [mrp, setMrp] = useState("");
   const [sellingPrice, setSellingPrice] = useState("");
   const [stockQty, setStockQty] = useState("");
-  const [status, setStatus] = useState<ListingStatus>("listed");
+  const [status, setStatus] = useState<ListingStatus>("qc_pending");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -149,194 +124,87 @@ export function ListingsClient({
     });
   }, [listings, query, statusFilter, accountFilter]);
 
-  function openPublishEmpty() {
-    setPubAccountId(selectedAccountId || accounts[0]?.id || "");
-    setPubTemplateId("");
-    setPubListingDbId(null);
-    setPubMode("create");
-    setPubSku("");
-    setPubProductId("");
-    setPubTitle("");
-    setPubCategory("");
-    setPubMrp("");
-    setPubSellingPrice("");
-    setPubInventory("10");
-    setPubLocationId("WH");
-    setPubHsn("");
-    setPubTaxCode("GST_18");
-    setPubListingStatus("ACTIVE");
-    setPubFulfillmentProfile("NON_FBF");
-    setPubDispatchSla("2");
-    setPubShippingProvider("FLIPKART");
-    setPubProcurementType("REGULAR");
-    setPubLength("");
-    setPubBreadth("");
-    setPubHeight("");
-    setPubWeight("");
-    setPubError(null);
-    setShowPublish(true);
+  /** Adds or replaces rows by ID, keeping the rest of the list as it is. */
+  function mergeListings(next: ListingRecord[]) {
+    setListings((prev) => {
+      const incoming = new Map(next.map((l) => [l.id, l]));
+      const kept = prev.map((l) => incoming.get(l.id) ?? l);
+      const known = new Set(prev.map((l) => l.id));
+      return [...next.filter((l) => !known.has(l.id)), ...kept];
+    });
   }
 
-  function openPublishFromListing(item: ListingRecord) {
-    setPubAccountId(selectedAccountId || item.seller_account_id || accounts[0]?.id || "");
-    setPubTemplateId(item.template_id || "");
-    setPubListingDbId(item.seller_account_id === selectedAccountId ? item.id : null);
-    setPubMode(item.seller_account_id === selectedAccountId ? "update" : "create");
-    setPubSku(item.sku || "");
-    setPubProductId(item.flipkart_listing_id || "");
-    setPubTitle(item.product_title || "");
-    setPubCategory(item.category || "");
-    setPubMrp(item.mrp != null ? String(item.mrp) : "");
-    setPubSellingPrice(item.selling_price != null ? String(item.selling_price) : "");
-    setPubInventory(item.stock_qty != null ? String(item.stock_qty) : "10");
-    setPubLocationId(item.location_id || "WH");
-    setPubHsn(item.hsn || "");
-    setPubTaxCode(item.tax_code || "GST_18");
-    setPubListingStatus(item.status === "inactive" ? "INACTIVE" : "ACTIVE");
-    setPubFulfillmentProfile(
-      item.fulfillment_profile === "FBF" ? "FBF" : "NON_FBF"
-    );
-    setPubDispatchSla(item.dispatch_sla != null ? String(item.dispatch_sla) : "2");
-    setPubShippingProvider(
-      item.shipping_provider === "SELLER" ? "SELLER" : "FLIPKART"
-    );
-    setPubProcurementType(
-      item.procurement_type === "EXPRESS" || item.procurement_type === "DOMESTIC"
-        ? item.procurement_type
-        : "REGULAR"
-    );
-    const pkg = item.package_details as {
-      dimensions?: { length?: number; breadth?: number; height?: number };
-      weight?: number;
-    };
-    setPubLength(pkg?.dimensions?.length ? String(pkg.dimensions.length) : "");
-    setPubBreadth(pkg?.dimensions?.breadth ? String(pkg.dimensions.breadth) : "");
-    setPubHeight(pkg?.dimensions?.height ? String(pkg.dimensions.height) : "");
-    setPubWeight(pkg?.weight ? String(pkg.weight) : "");
-    setPubError(null);
-    setShowPublish(true);
-  }
-
-  function applyTemplateToPublish(tplId: string) {
-    setPubTemplateId(tplId);
-    const tpl = templates.find((t) => t.id === tplId);
-    if (!tpl) return;
-    if (tpl.summary?.product_title) setPubTitle(tpl.summary.product_title);
-    if (tpl.summary?.sku) setPubSku(tpl.summary.sku);
-    if (tpl.summary?.flipkart_listing_id) {
-      setPubProductId(tpl.summary.flipkart_listing_id);
-    }
-    if (tpl.category) setPubCategory(tpl.category);
-    if (tpl.summary?.mrp != null) setPubMrp(String(tpl.summary.mrp));
-    if (tpl.summary?.selling_price != null) {
-      setPubSellingPrice(String(tpl.summary.selling_price));
-    }
-    if (tpl.summary?.stock_qty != null) setPubInventory(String(tpl.summary.stock_qty));
-    if (tpl.summary?.hsn) setPubHsn(tpl.summary.hsn);
-    if (tpl.summary?.gst_percent) {
-      const pct = tpl.summary.gst_percent.replace(/[^0-9]/g, "");
-      if (pct) setPubTaxCode(`GST_${pct}`);
-    }
+  function handleSaved(listing: ListingRecord, message: string) {
+    mergeListings([listing]);
+    setPublishing(null);
+    setQuickEdit(null);
+    setBanner({ kind: "ok", text: message });
   }
 
   async function handleSyncFromFlipkart() {
-    if (!selectedAccountId) {
-      setBanner({
-        kind: "err",
-        text: "Select a Seller Account first, or add one in Accounts & API Settings.",
-      });
-      return;
-    }
     setBanner(null);
     setSyncing(true);
     try {
-      const res = await fetch("/api/flipkart/listings/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          seller_account_id: selectedAccountId,
-          skus: syncSkus.trim() || undefined,
-        }),
+      const result = await syncFlipkartAccount(selectedAccountId, {
+        skus: splitSkus(syncSkus),
+        onProgress: (text) => setBanner({ kind: "ok", text }),
+        onBatch: mergeListings,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setBanner({ kind: "err", text: json.error || "Sync failed." });
-        return;
-      }
-      if (Array.isArray(json.listings)) {
-        setListings(json.listings);
-      }
-      const extra =
-        json.unavailable?.length > 0
-          ? ` (Unavailable SKUs: ${json.unavailable.join(", ")})`
-          : "";
+      const missing = result.notFound.length
+        ? ` Not found on Flipkart: ${result.notFound.join(", ")}.`
+        : "";
       setBanner({
         kind: "ok",
-        text: `Synced ${json.syncedCount ?? 0} listings from Flipkart Seller API${extra}.`,
+        text: `Synced ${result.listings.length} listings from Flipkart.${missing}`,
       });
-    } catch {
-      setBanner({ kind: "err", text: "Network error while syncing from Flipkart." });
+    } catch (err) {
+      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Sync failed." });
     } finally {
       setSyncing(false);
     }
   }
 
-  async function handlePublishSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setPubError(null);
-    setPublishing(true);
+  async function handleCheckApproval(item: ListingRecord) {
+    const accountId = item.seller_account_id || selectedAccountId;
+    if (!accountId || !item.sku) {
+      setBanner({ kind: "err", text: "This item needs a SKU and a seller account to be checked." });
+      return;
+    }
+    setBusyId(item.id);
+    setBanner(null);
     try {
-      const res = await fetch("/api/flipkart/listings/publish", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          seller_account_id: pubAccountId,
-          template_id: pubTemplateId || null,
-          listing_db_id: pubListingDbId,
-          mode: pubMode,
-          sku: pubSku.trim(),
-          product_id: pubProductId.trim(),
-          product_title: pubTitle.trim(),
-          category: pubCategory.trim(),
-          mrp: pubMrp,
-          selling_price: pubSellingPrice,
-          inventory: pubInventory,
-          location_id: pubLocationId.trim() || "WH",
-          hsn: pubHsn.trim(),
-          tax_code: pubTaxCode,
-          listing_status: pubListingStatus,
-          fulfillment_profile: pubFulfillmentProfile,
-          dispatch_sla: pubDispatchSla,
-          shipping_provider: pubShippingProvider,
-          procurement_type: pubProcurementType,
-          length: pubLength || undefined,
-          breadth: pubBreadth || undefined,
-          height: pubHeight || undefined,
-          weight: pubWeight || undefined,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setPubError(json.error || "Flipkart Listing API rejected the request.");
-        return;
-      }
-      if (json.listing) {
-        setListings((prev) => {
-          const exists = prev.some((l) => l.id === json.listing.id);
-          return exists
-            ? prev.map((l) => (l.id === json.listing.id ? json.listing : l))
-            : [json.listing, ...prev];
-        });
-      }
-      setShowPublish(false);
-      setBanner({
-        kind: "ok",
-        text: `Published SKU "${pubSku}" via Flipkart Seller API (${pubMode.toUpperCase()})!`,
-      });
-    } catch {
-      setPubError("Network error calling Flipkart Listing API.");
+      const result = await syncFlipkartAccount(accountId, { skus: [item.sku] });
+      mergeListings(result.listings);
+      setBanner(
+        result.listings.length
+          ? { kind: "ok", text: `"${item.sku}" is on Flipkart and has been updated.` }
+          : {
+              kind: "err",
+              text: `Flipkart does not list "${item.sku}" yet. It may still be in quality check, or the SKU may differ from the one in Seller Hub.`,
+            }
+      );
+    } catch (err) {
+      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Check failed." });
     } finally {
-      setPublishing(false);
+      setBusyId(null);
+    }
+  }
+
+  async function handleLiveStatus(item: ListingRecord, next: "ACTIVE" | "INACTIVE") {
+    setBusyId(item.id);
+    setBanner(null);
+    try {
+      const { listing } = await sendToFlipkart({
+        seller_account_id: item.seller_account_id ?? "",
+        mode: "status",
+        sku: item.sku,
+        edits: { listing_status: next },
+      });
+      handleSaved(listing, `"${item.sku}" is now ${next.toLowerCase()} on Flipkart.`);
+    } catch (err) {
+      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Update failed." });
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -351,11 +219,13 @@ export function ListingsClient({
       setListings((prev) =>
         prev.map((item) => (item.id === id ? json.listing : item))
       );
+    } else {
+      setBanner({ kind: "err", text: json.error || "Failed to update status." });
     }
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Delete this listing record from your web app?")) return;
+    if (!confirm("Remove this from the web app? The listing on Flipkart is not affected.")) return;
     const res = await fetch(`/api/listings/${id}`, { method: "DELETE" });
     if (res.ok) {
       setListings((prev) => prev.filter((item) => item.id !== id));
@@ -462,7 +332,7 @@ export function ListingsClient({
             Listings & Official Flipkart API Manager
           </h1>
           <p className="mt-1 text-sm text-[#5B6270]">
-            Sync full listing details from Flipkart Seller API v3, view all attributes in your web app, and publish or push any listing to your selected Flipkart account.
+            Sync listings from Flipkart, change price, stock and status, and publish approved products to another account.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -484,11 +354,13 @@ export function ListingsClient({
           </button>
           <button
             type="button"
-            onClick={openPublishEmpty}
+            onClick={() =>
+              setPublishing({ mode: "create", accountId: selectedAccountId, source: null })
+            }
             className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-[#1E40AF]"
           >
             <CloudUpload className="h-4 w-4" />
-            Create / Publish via Flipkart API
+            Publish with FSN
           </button>
         </div>
       </div>
@@ -612,7 +484,7 @@ export function ListingsClient({
       <div className="overflow-hidden rounded-2xl border border-[#E5E2DC] bg-white">
         {filtered.length === 0 ? (
           <div className="p-12 text-center text-sm text-[#5B6270]">
-            No listings found. Click &ldquo;Sync from Flipkart API&rdquo; above to pull your live listings or &ldquo;Create / Publish via Flipkart API&rdquo;.
+            No listings found. Click &ldquo;Sync from Flipkart API&rdquo; above to load your live listings.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -672,6 +544,24 @@ export function ListingsClient({
                         Stock: {item.stock_qty ?? "—"}{" "}
                         {item.location_id ? `(${item.location_id})` : ""}
                       </div>
+                      {item.synced_from_api && (
+                        <div className="mt-1 flex gap-2 text-[11px] font-semibold text-[#1D4ED8]">
+                          <button
+                            type="button"
+                            onClick={() => setQuickEdit({ kind: "price", item })}
+                            className="hover:underline"
+                          >
+                            Edit price
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickEdit({ kind: "inventory", item })}
+                            className="hover:underline"
+                          >
+                            Edit stock
+                          </button>
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-4 py-3.5 text-[11px] text-[#5B6270]">
@@ -688,15 +578,32 @@ export function ListingsClient({
 
                     <td className="px-4 py-3.5">
                       <select
+                        aria-label={`Status of ${item.sku || item.product_title}`}
                         value={item.status}
-                        onChange={(e) =>
-                          handleStatusChange(item.id, e.target.value as ListingStatus)
+                        disabled={
+                          busyId === item.id ||
+                          (item.synced_from_api && item.status === "archived")
                         }
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold capitalize outline-none ${
+                        onChange={(e) =>
+                          item.synced_from_api
+                            ? handleLiveStatus(
+                                item,
+                                e.target.value === "active" ? "ACTIVE" : "INACTIVE"
+                              )
+                            : handleStatusChange(item.id, e.target.value as ListingStatus)
+                        }
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold capitalize outline-none disabled:opacity-60 ${
                           STATUS_BADGE[item.status] || STATUS_BADGE.draft
                         }`}
                       >
-                        {STATUS_OPTIONS.map((opt) => (
+                        {[
+                          ...new Set<ListingStatus>([
+                            item.status,
+                            ...(item.synced_from_api
+                              ? (["active", "inactive"] as const)
+                              : LOCAL_STATUSES),
+                          ]),
+                        ].map((opt) => (
                           <option key={opt} value={opt}>
                             {opt.replace("_", " ")}
                           </option>
@@ -706,15 +613,56 @@ export function ListingsClient({
 
                     <td className="px-4 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openPublishFromListing(item)}
-                          title="Use / Publish listing to selected Flipkart account"
-                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-blue-100"
-                        >
-                          <Send className="h-3 w-3" />
-                          Use / Push
-                        </button>
+                        {!item.flipkart_listing_id ? (
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => handleCheckApproval(item)}
+                            title="Waiting for Flipkart approval. Click to check now."
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 ${busyId === item.id ? "animate-spin" : ""}`}
+                            />
+                            Waiting for Flipkart - check
+                          </button>
+                        ) : (
+                          <>
+                            {item.synced_from_api && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPublishing({
+                                    mode: "update",
+                                    accountId: item.seller_account_id ?? "",
+                                    source: item,
+                                  })
+                                }
+                                className="rounded-lg border border-[#E5E2DC] bg-white px-2 py-1 text-[11px] font-semibold hover:bg-[#F6F5F1]"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPublishing({
+                                  mode: "create",
+                                  accountId:
+                                    accounts.find(
+                                      (a) =>
+                                        a.id !== item.seller_account_id && a.status === "active"
+                                    )?.id ?? "",
+                                  source: item,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-blue-100"
+                            >
+                              <Send className="h-3 w-3" />
+                              Publish to another account
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => setInspectItem(item)}
@@ -741,384 +689,24 @@ export function ListingsClient({
         )}
       </div>
 
-      {/* Publish / Update via Official Flipkart Seller API v3 Modal */}
-      {showPublish && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#E5E2DC] bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#E5E2DC] pb-3">
-              <div>
-                <h2 className="font-display text-lg font-bold">
-                  Publish / Update Listing via Official Flipkart API v3
-                </h2>
-                <p className="text-xs text-[#5B6270]">
-                  Sends directly to <code className="font-mono">/sellers/listings/v3</code> on your selected Flipkart Seller Account.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPublish(false)}
-                className="rounded-lg p-1 text-[#5B6270] hover:bg-[#F6F5F1]"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {pubError && (
-              <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-                {pubError}
-              </div>
-            )}
-
-            <form onSubmit={handlePublishSubmit} className="mt-4 space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Target Flipkart Seller Account *
-                  </label>
-                  <select
-                    required
-                    value={pubAccountId}
-                    onChange={(e) => setPubAccountId(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] bg-[#FAF9F6] px-3 py-2 text-sm"
-                  >
-                    <option value="">Select Account...</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.account_name} ({a.environment})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Flipkart API Endpoint Mode
-                  </label>
-                  <select
-                    value={pubMode}
-                    onChange={(e) =>
-                      setPubMode(
-                        e.target.value as "create" | "update" | "price" | "inventory"
-                      )
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] bg-[#FAF9F6] px-3 py-2 text-sm"
-                  >
-                    <option value="create">Create Listing (POST /listings/v3)</option>
-                    <option value="update">Update Full Listing (/update)</option>
-                    <option value="price">Update Price Only (/update/price)</option>
-                    <option value="inventory">
-                      Update Inventory Only (/update/inventory)
-                    </option>
-                  </select>
-                </div>
-              </div>
-
-              {templates.length > 0 && (
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Prefill from Saved Template (optional)
-                  </label>
-                  <select
-                    value={pubTemplateId}
-                    onChange={(e) => applyTemplateToPublish(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] bg-[#FAF9F6] px-3 py-2 text-sm"
-                  >
-                    <option value="">-- Choose a saved template --</option>
-                    {templates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.template_code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Seller SKU ID *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={pubSku}
-                    onChange={(e) => setPubSku(e.target.value)}
-                    placeholder="SKU-001"
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Product ID / FSN *
-                  </label>
-                  <input
-                    type="text"
-                    required={pubMode === "create" || pubMode === "update"}
-                    value={pubProductId}
-                    onChange={(e) => setPubProductId(e.target.value)}
-                    placeholder="FSN..."
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Listing Status
-                  </label>
-                  <select
-                    value={pubListingStatus}
-                    onChange={(e) =>
-                      setPubListingStatus(
-                        e.target.value === "INACTIVE" ? "INACTIVE" : "ACTIVE"
-                      )
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  >
-                    <option value="ACTIVE">ACTIVE</option>
-                    <option value="INACTIVE">INACTIVE</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Product Title (for local display)
-                  </label>
-                  <input
-                    type="text"
-                    value={pubTitle}
-                    onChange={(e) => setPubTitle(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Category / Vertical
-                  </label>
-                  <input
-                    type="text"
-                    value={pubCategory}
-                    onChange={(e) => setPubCategory(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    MRP (INR) *
-                  </label>
-                  <input
-                    type="number"
-                    required={pubMode !== "inventory"}
-                    value={pubMrp}
-                    onChange={(e) => setPubMrp(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Selling Price *
-                  </label>
-                  <input
-                    type="number"
-                    required={pubMode !== "inventory"}
-                    value={pubSellingPrice}
-                    onChange={(e) => setPubSellingPrice(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Inventory / Stock *
-                  </label>
-                  <input
-                    type="number"
-                    required={pubMode !== "price"}
-                    value={pubInventory}
-                    onChange={(e) => setPubInventory(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Location ID
-                  </label>
-                  <input
-                    type="text"
-                    value={pubLocationId}
-                    onChange={(e) => setPubLocationId(e.target.value)}
-                    placeholder="WH"
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-5">
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    HSN
-                  </label>
-                  <input
-                    type="text"
-                    value={pubHsn}
-                    onChange={(e) => setPubHsn(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Tax Code
-                  </label>
-                  <select
-                    value={pubTaxCode}
-                    onChange={(e) => setPubTaxCode(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-2.5 py-2 text-sm"
-                  >
-                    {TAX_CODE_OPTIONS.map((tc) => (
-                      <option key={tc} value={tc}>
-                        {tc || "None"}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Fulfillment
-                  </label>
-                  <select
-                    value={pubFulfillmentProfile}
-                    onChange={(e) =>
-                      setPubFulfillmentProfile(
-                        e.target.value === "FBF" ? "FBF" : "NON_FBF"
-                      )
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-2.5 py-2 text-sm"
-                  >
-                    <option value="NON_FBF">NON_FBF</option>
-                    <option value="FBF">FBF</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    SLA (Days)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={pubDispatchSla}
-                    onChange={(e) => setPubDispatchSla(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Shipping
-                  </label>
-                  <select
-                    value={pubShippingProvider}
-                    onChange={(e) =>
-                      setPubShippingProvider(
-                        e.target.value === "SELLER" ? "SELLER" : "FLIPKART"
-                      )
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-2.5 py-2 text-sm"
-                  >
-                    <option value="FLIPKART">FLIPKART</option>
-                    <option value="SELLER">SELLER</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-5">
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Procurement
-                  </label>
-                  <select
-                    value={pubProcurementType}
-                    onChange={(e) =>
-                      setPubProcurementType(
-                        e.target.value as "REGULAR" | "EXPRESS" | "DOMESTIC"
-                      )
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-2.5 py-2 text-sm"
-                  >
-                    <option value="REGULAR">REGULAR</option>
-                    <option value="EXPRESS">EXPRESS</option>
-                    <option value="DOMESTIC">DOMESTIC</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Length (cm)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={pubLength}
-                    onChange={(e) => setPubLength(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Breadth (cm)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={pubBreadth}
-                    onChange={(e) => setPubBreadth(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Height (cm)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={pubHeight}
-                    onChange={(e) => setPubHeight(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#5B6270]">
-                    Weight (kg)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={pubWeight}
-                    onChange={(e) => setPubWeight(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 border-t border-[#E5E2DC] pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowPublish(false)}
-                  className="rounded-xl border border-[#E5E2DC] px-4 py-2 text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={publishing}
-                  className="rounded-xl bg-[#1D4ED8] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
-                >
-                  {publishing ? "Sending to Flipkart API..." : "Publish to Flipkart Account"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {publishing && (
+        <PublishListingModal
+          mode={publishing.mode}
+          accounts={accounts}
+          templates={templates}
+          initialAccountId={publishing.accountId}
+          source={publishing.source}
+          onClose={() => setPublishing(null)}
+          onSaved={handleSaved}
+        />
+      )}
+      {quickEdit && (
+        <QuickEditModal
+          kind={quickEdit.kind}
+          item={quickEdit.item}
+          onClose={() => setQuickEdit(null)}
+          onSaved={handleSaved}
+        />
       )}
 
       {/* Manual Log Listing Modal */}
@@ -1257,7 +845,7 @@ export function ListingsClient({
                   onChange={(e) => setStatus(e.target.value as ListingStatus)}
                   className="mt-1 w-full rounded-xl border border-[#E5E2DC] px-3 py-2 text-sm"
                 >
-                  {STATUS_OPTIONS.map((s) => (
+                  {LOCAL_STATUSES.map((s) => (
                     <option key={s} value={s}>
                       {s.replace("_", " ").toUpperCase()}
                     </option>
@@ -1326,7 +914,7 @@ export function ListingsClient({
                 </strong>
               </div>
               <div>
-                <span className="text-[#5B6270]">Stock ({inspectItem.location_id || "WH"}):</span>{" "}
+                <span className="text-[#5B6270]">Stock{inspectItem.location_id ? ` (${inspectItem.location_id})` : ""}:</span>{" "}
                 <strong>{inspectItem.stock_qty ?? "—"}</strong>
               </div>
               <div>
@@ -1354,7 +942,7 @@ export function ListingsClient({
             {inspectItem.api_raw && Object.keys(inspectItem.api_raw).length > 0 && (
               <div className="mt-4">
                 <div className="text-xs font-bold uppercase tracking-wider text-[#5B6270]">
-                  Flipkart Official API Raw Payload / Response
+                  Full details from Flipkart
                 </div>
                 <pre className="mt-1.5 max-h-60 overflow-auto rounded-xl border border-[#E5E2DC] bg-[#FAF9F6] p-3 font-mono text-[11px]">
                   {JSON.stringify(inspectItem.api_raw, null, 2)}

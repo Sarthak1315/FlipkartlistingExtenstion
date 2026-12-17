@@ -74,7 +74,7 @@ export default function LoginPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="seller@company.com or SARTHAK"
+              placeholder="Email or User ID"
               className="mt-1.5 w-full rounded-xl border border-[#E5E2DC] bg-[#FAF9F6] px-3.5 py-2.5 text-sm outline-none transition focus:border-[#1D4ED8] focus:bg-white"
             />
           </div>
@@ -105,9 +105,7 @@ export default function LoginPage() {
 
         <p className="mt-6 text-center text-xs text-[#5B6270]">
           Don&apos;t have an account?{" "}
-          <Link href="/signup" className="font-semibold text-[#1D4ED8] hover:underline">
-            Create one
-          </Link>
+          Ask your administrator to create one.
         </p>
       </div>
     </div>

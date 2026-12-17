@@ -469,9 +469,9 @@
   }
 
   function extractSummary(fields, flipkartMeta = {}) {
-    const find = (patterns) => {
+    const find = (patterns, pool = fields) => {
       for (const p of patterns) {
-        const match = fields.find((f) => {
+        const match = pool.find((f) => {
           const text = `${f.label || ""} ${f.name || ""} ${f.key || ""} ${f.placeholder || ""}`.toLowerCase();
           return p.test(text);
         });
@@ -494,7 +494,11 @@
       product_title:
         find([/\bproduct\s*title\b/, /\btitle\b/, /\bproduct\s*name\b/, /\bmodel\s*name\b/]) ||
         fallbackTitle,
-      sku: find([/\bseller\s*sku\b/, /\bsku\s*id\b/, /\bsku\b/]),
+      // Seller Hub's "... my top SKU?" prompts are captured as custom selects, not real SKUs.
+      sku: find(
+        [/\bseller\s*sku\b/, /\bsku\s*id\b/, /\bsku\b/],
+        fields.filter((f) => f.tag !== "custom-select")
+      ),
       brand: flipkartMeta.brand || find([/\bbrand\b/]),
       category: flipkartMeta.vertical_name || find([/\bvertical\b/, /\bcategory\b/]),
       vertical: flipkartMeta.vertical || "",

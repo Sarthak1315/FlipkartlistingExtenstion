@@ -477,6 +477,10 @@
     e.preventDefault();
     const title = els.logTitle.value.trim();
     if (!title) return;
+    if (!state.activeAccountId) {
+      showBanner("Choose the Flipkart account you listed this in first.", "error");
+      return;
+    }
 
     const btn = document.getElementById("btn-submit-log");
     btn.disabled = true;

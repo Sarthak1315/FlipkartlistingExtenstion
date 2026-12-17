@@ -1,3 +1,4 @@
+import type { ListingEdits } from "./flipkart-helpers";
 import type { ListingRecord, SellerAccount } from "./types";
 
 const SKUS_PER_REQUEST = 50;
@@ -64,4 +65,40 @@ export async function syncFlipkartAccount(
     onBatch?.(batch.listings);
   }
   return result;
+}
+
+export class PublishError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly problems: string[]
+  ) {
+    super(message);
+  }
+}
+
+/** Sends one change to Flipkart. Resolves only after Flipkart has accepted it. */
+export async function sendToFlipkart(body: {
+  seller_account_id: string;
+  mode: "create" | "update" | "price" | "inventory" | "status";
+  sku: string;
+  edits: ListingEdits;
+  template_id?: string | null;
+  product_title?: string;
+  category?: string;
+}): Promise<{ listing: ListingRecord; warnings: string[] }> {
+  const res = await fetch("/api/flipkart/listings/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new PublishError(
+      json.error || `Request failed (HTTP ${res.status}).`,
+      json.code ?? "",
+      json.problems ?? []
+    );
+  }
+  return json;
 }
