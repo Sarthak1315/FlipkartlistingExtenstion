@@ -12,3 +12,12 @@ export async function requireUser() {
   }
   return { configured: true as const, user };
 }
+
+export async function requireSuperAdmin() {
+  const res = await requireUser();
+  if (!res.configured || !res.user) return res;
+  if (res.user.role !== "super_admin") {
+    redirect("/dashboard");
+  }
+  return res;
+}

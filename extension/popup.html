@@ -38,21 +38,26 @@
 
         <form id="login-form" class="stack">
           <label class="field">
-            <span>Online App URL</span>
+            <div class="inline-between">
+              <span>Online App URL</span>
+              <button type="button" id="btn-use-prod-url" class="link-btn">
+                Use autoflip.everonlab.in
+              </button>
+            </div>
             <input
               id="server-url"
               type="url"
               required
-              placeholder="http://localhost:3000"
+              placeholder="https://autoflip.everonlab.in"
             />
           </label>
           <label class="field">
-            <span>Email</span>
+            <span>Email or User ID</span>
             <input
               id="login-email"
-              type="email"
+              type="text"
               required
-              placeholder="seller@company.com"
+              placeholder="seller@company.com or SARTHAK"
             />
           </label>
           <label class="field">

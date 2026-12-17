@@ -35,7 +35,7 @@ export default async function TemplatesPage() {
   ]);
 
   return (
-    <AppShell userEmail={user.email ?? ""}>
+    <AppShell userEmail={user.email ?? ""} userRole={user.role}>
       <TemplatesClient
         initialTemplates={templatesRows.map(serializeTemplate)}
         accounts={accountsRows.map(serializeSellerAccount)}

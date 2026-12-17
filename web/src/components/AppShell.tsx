@@ -9,6 +9,7 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  ShieldCheck,
   Store,
   X,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import { useState } from "react";
 
 interface AppShellProps {
   userEmail: string;
+  userRole?: "user" | "super_admin";
   children: React.ReactNode;
 }
 
@@ -26,11 +28,23 @@ const NAV_ITEMS = [
   { href: "/accounts", label: "Account Management", icon: Store },
 ];
 
-export function AppShell({ userEmail, children }: AppShellProps) {
+export function AppShell({
+  userEmail,
+  userRole = "user",
+  children,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  const navItems =
+    userRole === "super_admin"
+      ? [
+          ...NAV_ITEMS,
+          { href: "/admin", label: "Super Admin", icon: ShieldCheck },
+        ]
+      : NAV_ITEMS;
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -88,7 +102,7 @@ export function AppShell({ userEmail, children }: AppShellProps) {
             </Link>
 
             <nav className="mt-2 space-y-1 lg:mt-8">
-              {NAV_ITEMS.map((item) => {
+              {navItems.map((item) => {
                 const active =
                   pathname === item.href ||
                   (item.href !== "/dashboard" && pathname.startsWith(item.href));
@@ -114,8 +128,15 @@ export function AppShell({ userEmail, children }: AppShellProps) {
 
           <div className="mt-8 border-t border-[#E5E2DC] pt-4">
             <div className="mb-3 rounded-xl bg-[#F6F5F1] px-3 py-2.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6270]">
-                Signed in
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6270]">
+                  Signed in
+                </span>
+                {userRole === "super_admin" && (
+                  <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                    SUPER ADMIN
+                  </span>
+                )}
               </div>
               <div className="mt-0.5 truncate text-xs font-medium text-[#14171F]">
                 {userEmail}

@@ -60,7 +60,7 @@ export default async function TemplateDetailPage({
   ]);
 
   return (
-    <AppShell userEmail={user.email ?? ""}>
+    <AppShell userEmail={user.email ?? ""} userRole={user.role}>
       <TemplateDetailClient
         template={serializeTemplate(templateRow)}
         accounts={accountsRows.map(serializeSellerAccount)}

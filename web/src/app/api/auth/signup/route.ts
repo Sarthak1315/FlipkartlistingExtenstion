@@ -8,6 +8,7 @@ import {
   signSessionToken,
 } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { ensureDefaultSuperAdmin } from "@/lib/super-admin";
 
 export async function OPTIONS() {
   return handleOptions();
@@ -20,6 +21,7 @@ export async function POST(request: NextRequest) {
 
   let body: {
     email?: string;
+    username?: string;
     password?: string;
     store_name?: string;
     full_name?: string;
@@ -31,6 +33,7 @@ export async function POST(request: NextRequest) {
   }
 
   const email = body.email?.trim().toLowerCase();
+  const username = body.username?.trim() || null;
   const password = body.password ?? "";
 
   if (!email || !email.includes("@")) {
@@ -41,16 +44,30 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const existing = await prisma.user.findUnique({ where: { email } });
+    await ensureDefaultSuperAdmin();
+
+    const existing = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: { equals: email, mode: "insensitive" } },
+          ...(username
+            ? [{ username: { equals: username, mode: "insensitive" as const } }]
+            : []),
+        ],
+      },
+    });
     if (existing) {
-      return jsonError("An account with this email already exists.", 409);
+      return jsonError("An account with this email or User ID already exists.", 409);
     }
 
     const user = await prisma.user.create({
       data: {
         email,
+        username,
         passwordHash: hashPassword(password),
         fullName: body.full_name?.trim() ?? "",
+        role: "user",
+        isActive: true,
         ...(body.store_name?.trim()
           ? {
               sellerAccounts: {
@@ -63,7 +80,7 @@ export async function POST(request: NextRequest) {
             }
           : {}),
       },
-      select: { id: true, email: true, fullName: true },
+      select: { id: true, email: true, username: true, fullName: true, role: true },
     });
 
     const { token, expiresAt } = signSessionToken({

@@ -1,4 +1,4 @@
-const DEFAULT_SERVER_URL = "http://localhost:3000";
+const DEFAULT_SERVER_URL = "https://autoflip.everonlab.in";
 
 async function getConfig() {
   const data = await chrome.storage.local.get([

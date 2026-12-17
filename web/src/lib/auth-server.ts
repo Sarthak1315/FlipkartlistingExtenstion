@@ -7,10 +7,15 @@ import {
 } from "./auth";
 import { prisma } from "./prisma";
 
+export type UserRole = "user" | "super_admin";
+
 export interface AuthenticatedUser {
   id: string;
   email: string;
+  username: string | null;
   fullName: string;
+  role: UserRole;
+  isActive: boolean;
 }
 
 export interface AuthContext {
@@ -29,9 +34,20 @@ export async function getCurrentSessionUser(): Promise<AuthenticatedUser | null>
 
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
-    select: { id: true, email: true, fullName: true },
+    select: {
+      id: true,
+      email: true,
+      username: true,
+      fullName: true,
+      role: true,
+      isActive: true,
+    },
   });
-  return user;
+  if (!user || !user.isActive) return null;
+  return {
+    ...user,
+    role: user.role === "super_admin" ? "super_admin" : "user",
+  };
 }
 
 /**
@@ -75,16 +91,45 @@ export async function getAuthenticatedContext(
 
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
-    select: { id: true, email: true, fullName: true },
+    select: {
+      id: true,
+      email: true,
+      username: true,
+      fullName: true,
+      role: true,
+      isActive: true,
+    },
   });
 
   if (!user) {
     return { ctx: null, error: "User account not found.", status: 401 };
   }
+  if (!user.isActive) {
+    return { ctx: null, error: "This account is suspended. Contact Super Admin.", status: 403 };
+  }
 
   return {
-    ctx: { user, authMode },
+    ctx: {
+      user: {
+        ...user,
+        role: user.role === "super_admin" ? "super_admin" : "user",
+      },
+      authMode,
+    },
     error: null,
     status: 200,
   };
+}
+
+export async function requireSuperAdminApi(request: NextRequest) {
+  const result = await getAuthenticatedContext(request);
+  if (!result.ctx) return result;
+  if (result.ctx.user.role !== "super_admin") {
+    return {
+      ctx: null,
+      error: "Forbidden: Super Admin access required.",
+      status: 403,
+    };
+  }
+  return result;
 }

@@ -2,7 +2,7 @@
   "use strict";
 
   let state = {
-    serverUrl: "http://localhost:3000",
+    serverUrl: "https://autoflip.everonlab.in",
     user: null,
     sellerAccounts: [],
     activeAccountId: "",
@@ -257,7 +257,7 @@
 
   async function init() {
     const auth = await sendBg({ type: "AUTH_STATUS" });
-    state.serverUrl = auth.serverUrl || "http://localhost:3000";
+    state.serverUrl = auth.serverUrl || "https://autoflip.everonlab.in";
     if (auth.authenticated) {
       state.user = auth.user;
       state.sellerAccounts = auth.sellerAccounts || [];
@@ -267,6 +267,10 @@
       showLoginUI();
     }
   }
+
+  document.getElementById("btn-use-prod-url")?.addEventListener("click", () => {
+    els.serverUrl.value = "https://autoflip.everonlab.in";
+  });
 
   // Tab switching
   document.querySelectorAll(".tab").forEach((tabBtn) => {

@@ -51,7 +51,7 @@ export default async function DashboardPage() {
   ]);
 
   return (
-    <AppShell userEmail={user.email ?? ""}>
+    <AppShell userEmail={user.email ?? ""} userRole={user.role}>
       <DashboardClient
         templates={templatesRows.map(serializeTemplate)}
         listings={listingsRows.map(serializeListing)}

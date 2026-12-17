@@ -1,5 +1,6 @@
 -- Flipkart Listing Extension & Online Dashboard Schema (Direct PostgreSQL / Prisma)
 -- Target PostgreSQL schema: flipkart_listing_extenstion
+-- Safe, idempotent migration script (preserves existing user/template/listing data)
 
 create extension if not exists "pgcrypto";
 
@@ -33,24 +34,44 @@ begin
 end;
 $$;
 
--- Drop old tables if re-applying clean FK structure to flipkart_listing_extenstion.users
-drop table if exists flipkart_listing_extenstion.listings cascade;
-drop table if exists flipkart_listing_extenstion.listing_templates cascade;
-drop table if exists flipkart_listing_extenstion.seller_accounts cascade;
-drop table if exists flipkart_listing_extenstion.users cascade;
-
 -- 1. Users (Direct Prisma Auth inside flipkart_listing_extenstion)
 create table if not exists flipkart_listing_extenstion.users (
   id uuid primary key default gen_random_uuid(),
   email text not null unique,
+  username text unique,
   password_hash text not null,
   full_name text not null default '',
+  role text not null default 'user' check (role in ('user', 'super_admin')),
+  is_active boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
+-- Non-destructive column additions for existing databases
+alter table flipkart_listing_extenstion.users
+  add column if not exists username text;
+alter table flipkart_listing_extenstion.users
+  add column if not exists role text not null default 'user';
+alter table flipkart_listing_extenstion.users
+  add column if not exists is_active boolean not null default true;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'users_role_check'
+      and conrelid = 'flipkart_listing_extenstion.users'::regclass
+  ) then
+    alter table flipkart_listing_extenstion.users
+      add constraint users_role_check check (role in ('user', 'super_admin'));
+  end if;
+end $$;
+
 create index if not exists idx_users_email
   on flipkart_listing_extenstion.users(email);
+create unique index if not exists idx_users_username_unique
+  on flipkart_listing_extenstion.users(lower(username))
+  where username is not null;
 
 drop trigger if exists trg_users_updated_at on flipkart_listing_extenstion.users;
 create trigger trg_users_updated_at

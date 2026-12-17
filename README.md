@@ -22,7 +22,8 @@ Save a Flipkart Seller Hub listing template once into your online Supabase Postg
    npx prisma generate
    npm run dev
    ```
-3. Open `http://localhost:3000`, create an account at `/signup`, and add your Flipkart Seller stores in **Account Management** (`/accounts`).
+3. Open `http://localhost:3000` (or your live domain like `https://autoflip.everonlab.in`), create an account at `/signup`, and add your Flipkart Seller stores in **Account Management** (`/accounts`).
+   - **Default Super Admin (`/admin`)**: Sign in at `/login` with User ID `SARTHAK` and password `SARTHAK@1301` (you can change this password anytime inside `/admin` or via `DEFAULT_SUPER_ADMIN_PASSWORD`).
 4. **Deploy Online (Vercel)**: Deploy `web/` to Vercel and set `DATABASE_URL`, `DIRECT_URL`, and `AUTH_SECRET` in Vercel Environment Variables.
 
 ---

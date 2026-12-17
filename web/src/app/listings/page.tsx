@@ -43,7 +43,7 @@ export default async function ListingsPage() {
   ]);
 
   return (
-    <AppShell userEmail={user.email ?? ""}>
+    <AppShell userEmail={user.email ?? ""} userRole={user.role}>
       <ListingsClient
         initialListings={listingsRows.map(serializeListing)}
         accounts={accountsRows.map(serializeSellerAccount)}

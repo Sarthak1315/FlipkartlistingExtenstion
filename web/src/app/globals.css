@@ -8,6 +8,9 @@
   --border-subtle: #e5e2dc;
   --accent-cobalt: #1d4ed8;
   --accent-saffron: #f59e0b;
+  --font-display: "Plus Jakarta Sans";
+  --font-sans: "DM Sans";
+  --font-mono: "JetBrains Mono";
 }
 
 body {

@@ -24,7 +24,7 @@ export default async function AccountsPage() {
   });
 
   return (
-    <AppShell userEmail={user.email ?? ""}>
+    <AppShell userEmail={user.email ?? ""} userRole={user.role}>
       <AccountsClient
         userEmail={user.email ?? ""}
         initialAccounts={accountsRows.map(serializeSellerAccount)}
