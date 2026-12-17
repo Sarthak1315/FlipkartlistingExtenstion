@@ -1,20 +1,23 @@
-# FlipList Studio — Flipkart Listing Chrome Extension & Online Dashboard
+# FlipList Studio
 
-Save a Flipkart Seller Hub listing template once into your online Supabase PostgreSQL database, get a unique **Template ID** (`TPL-XXXXXX`), and reuse that same listing data anytime by Template ID via the Chrome extension. Includes multi-account Seller Store management and an online **Saved Templates** + **Listed Items** dashboard.
+List products on Flipkart faster, and manage them across your own seller accounts.
 
-## Project Structure
+- **Chrome extension** fills in Seller Hub forms from a saved template, to create new products.
+- **Web app** uses the official Flipkart Seller API to sync listings, change price, stock and status, and publish approved products to another account.
 
-- `web/` — Online Next.js (App Router, TypeScript, Tailwind CSS) web application & REST APIs
-- `extension/` — Chrome Extension (Manifest V3) for `seller.flipkart.com`
-- `supabase/schema.sql` — PostgreSQL tables (`seller_accounts`, `listing_templates`, `listings`) & Row-Level Security (RLS) policies
-- `tests/` — Automated verification tests for form capture, ID-based autofill, and template helpers
+Both are needed because Flipkart's API cannot create a new product page. Every API listing needs a Flipkart product ID (FSN), which exists only after a product has been added in Seller Hub.
 
----
+## Project structure
 
-## 1. Configure Direct Prisma + PostgreSQL (`flipkart_listing_extenstion`)
+- `web/`: Next.js web app and REST API
+- `extension/`: Chrome extension (Manifest V3) for `seller.flipkart.com`
+- `supabase/schema.sql`: database schema, safe to run again
+- `tests/`: automated tests
 
-1. Copy `web/.env.example` to `web/.env` and `web/.env.local`, and fill in your PostgreSQL `DATABASE_URL`, `DIRECT_URL`, and `AUTH_SECRET`.
-2. Install dependencies, apply the schema, and generate the Prisma Client:
+## 1. Set up the web app
+
+1. Copy `web/.env.example` to `web/.env` and fill it in. `AUTH_SECRET` also encrypts your Flipkart secrets, so keep it safe and don't change it casually.
+2. Install, apply the schema and start:
    ```bash
    cd web
    npm install
@@ -22,32 +25,35 @@ Save a Flipkart Seller Hub listing template once into your online Supabase Postg
    npx prisma generate
    npm run dev
    ```
-3. Open `http://localhost:3000` (or your live domain like `https://autoflip.everonlab.in`), create an account at `/signup`, and add your Flipkart Seller stores in **Account Management** (`/accounts`).
-   - **Default Super Admin (`/admin`)**: Sign in at `/login` with User ID `SARTHAK` and password `SARTHAK@1301` (you can change this password anytime inside `/admin` or via `DEFAULT_SUPER_ADMIN_PASSWORD`).
-4. **Deploy Online (Vercel)**: Deploy `web/` to Vercel and set `DATABASE_URL`, `DIRECT_URL`, and `AUTH_SECRET` in Vercel Environment Variables.
+3. Sign in at `/login`. On a new database, the first Super Admin has the User ID `SARTHAK` and the password from `DEFAULT_SUPER_ADMIN_PASSWORD`. Add other users from `/admin`.
 
----
+To deploy, host `web/` on Vercel and set the same environment variables there.
 
-## 3. Load the Chrome Extension (`extension/`)
+## 2. Connect a Flipkart account
 
-1. Open Google Chrome and navigate to `chrome://extensions`.
-2. Enable **Developer mode** (top-right toggle).
-3. Click **Load unpacked** and select the `extension/` folder.
-4. Click the **FlipList Studio** extension icon, enter your **Online App URL** (`http://localhost:3000` or your deployed Vercel URL), and sign in with your account email and password.
+1. In Seller Hub, open **Manage Profile > Developer Access > Create New Access** to get an Application ID and Application Secret.
+2. In the web app, open **Accounts & API Settings > Add Flipkart Account & Secret** and paste both.
+3. Click **Save & test connection**.
+4. Fill in the **listing defaults**: location, manufacturer, packer and country of origin. Flipkart requires these on every API listing.
 
----
+Use Self Access credentials only for your own stores. Flipkart can deactivate a seller account whose Self Access details are shared with a third party. To manage other sellers you need an approved Partner app and `NEXT_PUBLIC_ENABLE_PARTNER_OAUTH="true"`.
 
-## 4. Workflow: Save Once, Reuse by Template ID
+## 3. Load the extension
 
-1. **First Time (Capture & Save)**:
-   - Open a Flipkart Seller Hub listing form (`seller.flipkart.com`) and fill out your product details, pricing, and category attributes.
-   - Click **Scan Active Page Form** in the FlipList popup (or **Capture Form** in the floating bottom-right widget).
-   - Give the template a name and click **Save Template to Online DB**.
-   - FlipList returns a unique **Template ID** (e.g. `TPL-7K9M2X`).
-2. **Second Time (Reuse by ID)**:
-   - Open a new listing page on Flipkart Seller Hub.
-   - Enter `TPL-7K9M2X` into the **Template ID** box (in the popup or floating widget) and click **Autofill**.
-   - All matching inputs, dropdowns, textareas, checkboxes, radios, and dynamic attributes are filled automatically.
-3. **Track Listed Items & Accounts**:
-   - Click **Log Listing** (or **Log Listed**) to record the SKU, FSN / Flipkart Listing ID, Price, Stock, and Status (`listed`, `qc_pending`, `draft`) linked to the Template ID and active Seller Account.
-   - View, search, filter, edit, or export all templates, seller accounts, and listed items in the online web dashboard.
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and choose the `extension/` folder.
+3. Open the extension, enter your web app URL, sign in and choose your seller account.
+
+## 4. Daily workflow
+
+1. **Create:** in Seller Hub, pick a saved template and click **Auto-Fill**. Check the form.
+2. **Log:** while on the price tab, click **Log as Listed**, then submit the product to Flipkart. On any other tab, the extension asks for the SKU.
+3. **Sync:** once Flipkart approves it, click **Sync from Flipkart API** in Listed Items. The FSN, price, stock and status are filled in by matching the account and SKU.
+4. **Manage:** change price, stock and status from Listed Items. Changes go to Flipkart first and are saved here only if Flipkart accepts them.
+5. **Reuse:** click **Publish to another account** to list the same product in your other store, with no form filling.
+
+## Tests
+
+```bash
+node --test "tests/*.test.*"
+```

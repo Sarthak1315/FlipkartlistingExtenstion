@@ -21,6 +21,8 @@ interface DashboardClientProps {
 }
 
 const STATUS_BADGE: Record<string, string> = {
+  active: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  inactive: "bg-stone-200 text-stone-700 border-stone-300",
   listed: "bg-emerald-50 text-emerald-700 border-emerald-200",
   draft: "bg-stone-100 text-stone-700 border-stone-200",
   qc_pending: "bg-amber-50 text-amber-700 border-amber-200",
@@ -107,7 +109,7 @@ export function DashboardClient({
           </div>
           <div className="mt-3 font-display text-3xl font-bold">{listings.length}</div>
           <div className="mt-1 text-xs text-[#5B6270]">
-            {listings.filter((l) => l.status === "listed").length} live listed
+            {listings.filter((l) => l.status === "active" || l.status === "listed").length} live
           </div>
         </div>
 

@@ -45,7 +45,7 @@ test("getFlipkartBaseUrl and buildAuthorizationUrl generate valid production & s
 test("buildFlipkartCreatePayload formats official Flipkart Listings v3 payload", () => {
   const payload = buildFlipkartCreatePayload({
     sku: "INTHERA-CREAM-50ML",
-    product_id: "FSN998877",
+    product_id: "CRMHABCDEFGH1234",
     mrp: 499,
     selling_price: 349,
     inventory: 25,
@@ -65,7 +65,7 @@ test("buildFlipkartCreatePayload formats official Flipkart Listings v3 payload",
 
   const entry = payload["INTHERA-CREAM-50ML"] as Record<string, unknown>;
   assert.ok(entry);
-  assert.equal(entry.product_id, "FSN998877");
+  assert.equal(entry.product_id, "CRMHABCDEFGH1234");
   assert.deepEqual(entry.price, { mrp: 499, selling_price: 349, currency: "INR" });
   assert.deepEqual(entry.tax, { hsn: "33049910", tax_code: "GST_18" });
   assert.equal(entry.listing_status, "ACTIVE");

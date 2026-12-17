@@ -104,8 +104,7 @@ export default function LoginPage() {
         </form>
 
         <p className="mt-6 text-center text-xs text-[#5B6270]">
-          Don&apos;t have an account?{" "}
-          Ask your administrator to create one.
+          Don&apos;t have an account? Ask your administrator to create one.
         </p>
       </div>
     </div>

@@ -461,20 +461,20 @@
         return;
       }
       const payload = {
-          seller_account_id: stored.activeAccountId,
-          template_id: stored.lastAppliedTemplate?.id || null,
-          template_code: stored.lastAppliedTemplate?.template_code || "",
-          flipkart_listing_id: summary.flipkart_listing_id || "",
-          sku: summary.sku || "",
-          product_title: title,
-          category: summary.category || "",
-          mrp: summary.mrp || null,
-          selling_price: summary.selling_price || null,
-          stock_qty: summary.stock_qty || null,
-          // Flipkart still has to approve it. Sync in the web app fills in the FSN later.
-          status: "qc_pending",
-          listing_url: window.location.href,
-          applied_fields: fields,
+        seller_account_id: stored.activeAccountId,
+        template_id: stored.lastAppliedTemplate?.id || null,
+        template_code: stored.lastAppliedTemplate?.template_code || "",
+        flipkart_listing_id: summary.flipkart_listing_id || "",
+        sku: summary.sku || "",
+        product_title: title,
+        category: summary.category || "",
+        mrp: summary.mrp || null,
+        selling_price: summary.selling_price || null,
+        stock_qty: summary.stock_qty || null,
+        // Flipkart still has to approve it. Sync in the web app fills in the FSN later.
+        status: "qc_pending",
+        listing_url: window.location.href,
+        applied_fields: fields,
       };
       let logRes = await sendBg({ type: "LOG_LISTING", payload });
       if (!logRes.ok && logRes.code === "SKU_REQUIRED") {

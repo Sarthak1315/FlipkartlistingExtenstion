@@ -355,7 +355,7 @@ export function AdminClient({
           </div>
           <div className="mt-2 font-display text-3xl font-bold">{listings.length}</div>
           <div className="mt-1 text-xs text-[#5B6270]">
-            {listings.filter((l) => l.status === "listed").length} live listed
+            {listings.filter((l) => l.status === "active" || l.status === "listed").length} live
           </div>
         </div>
       </div>
@@ -618,12 +618,14 @@ export function AdminClient({
                     <td className="px-4 py-3">
                       <select
                         value={item.status}
+                        disabled={item.synced_from_api}
+                        title={item.synced_from_api ? "Managed on Flipkart by its owner" : undefined}
                         onChange={(e) =>
                           handleListingStatus(item.id, e.target.value as ListingStatus)
                         }
                         className="rounded-lg border border-[#E5E2DC] bg-[#FAF9F6] px-2 py-1 text-xs capitalize"
                       >
-                        {STATUS_OPTIONS.map((opt) => (
+                        {[...new Set([item.status, ...STATUS_OPTIONS])].map((opt) => (
                           <option key={opt} value={opt}>
                             {opt.replace("_", " ")}
                           </option>

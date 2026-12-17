@@ -16,6 +16,7 @@ export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const configured = isDatabaseConfigured();
+  const signupOpen = process.env.ALLOW_PUBLIC_SIGNUP === "true";
 
   if (configured) {
     const user = await getCurrentSessionUser();
@@ -43,12 +44,14 @@ export default async function HomePage() {
             >
               Sign in
             </Link>
-            <Link
-              href="/signup"
-              className="rounded-xl bg-[#1D4ED8] px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1E40AF]"
-            >
-              Create Account
-            </Link>
+            {signupOpen && (
+              <Link
+                href="/signup"
+                className="rounded-xl bg-[#1D4ED8] px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1E40AF]"
+              >
+                Create Account
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -75,13 +78,15 @@ export default async function HomePage() {
             </p>
 
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link
-                href="/signup"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1E40AF]"
-              >
-                Get Started Online
-                <ArrowRight className="h-4 w-4" />
-              </Link>
+              {signupOpen && (
+                <Link
+                  href="/signup"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1E40AF]"
+                >
+                  Get Started Online
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              )}
               <Link
                 href="/login"
                 className="inline-flex items-center gap-2 rounded-xl border border-[#E5E2DC] bg-white px-6 py-3 text-sm font-semibold text-[#14171F] transition hover:bg-[#FAF9F6]"
