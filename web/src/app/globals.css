@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #f6f5f1;
+  --bg-card: #ffffff;
+  --ink-primary: #14171f;
+  --ink-muted: #5b6270;
+  --border-subtle: #e5e2dc;
+  --accent-cobalt: #1d4ed8;
+  --accent-saffron: #f59e0b;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display), system-ui, sans-serif;
+}
+
+code, pre, .font-mono {
+  font-family: var(--font-mono), ui-monospace, monospace;
+}

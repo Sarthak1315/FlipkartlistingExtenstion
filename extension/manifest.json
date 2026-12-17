@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "FlipList Studio — Flipkart Listing Template Sync",
+  "version": "1.0.0",
+  "description": "Capture Flipkart Seller Hub listing forms into your online database, reuse templates by Template ID, and track listed items across seller accounts.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://seller.flipkart.com/*",
+    "https://*.flipkart.com/*",
+    "http://localhost:3000/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "FlipList Studio",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://seller.flipkart.com/*",
+        "https://*.flipkart.com/*"
+      ],
+      "js": [
+        "lib/form-engine.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

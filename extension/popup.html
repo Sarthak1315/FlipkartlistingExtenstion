@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FlipList Studio</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-badge">FL</div>
+          <div>
+            <div class="brand-title">FlipList Studio</div>
+            <div class="brand-sub" id="connection-status">Connecting...</div>
+          </div>
+        </div>
+        <div class="topbar-actions" id="authed-actions" style="display: none">
+          <button id="btn-open-web" class="icon-btn" title="Open Online Dashboard">
+            Dashboard
+          </button>
+          <button id="btn-logout" class="icon-btn muted" title="Sign out">
+            Sign out
+          </button>
+        </div>
+      </header>
+
+      <!-- Login View -->
+      <section id="login-view" class="panel" style="display: none">
+        <h2>Connect to Online App</h2>
+        <p class="hint">
+          Sign in with your FlipList Studio account to sync saved templates, Seller accounts, and listed items.
+        </p>
+
+        <div id="login-error" class="alert error" style="display: none"></div>
+
+        <form id="login-form" class="stack">
+          <label class="field">
+            <span>Online App URL</span>
+            <input
+              id="server-url"
+              type="url"
+              required
+              placeholder="http://localhost:3000"
+            />
+          </label>
+          <label class="field">
+            <span>Email</span>
+            <input
+              id="login-email"
+              type="email"
+              required
+              placeholder="seller@company.com"
+            />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input
+              id="login-password"
+              type="password"
+              required
+              placeholder="••••••••"
+            />
+          </label>
+          <button type="submit" id="btn-login" class="btn primary full">
+            Sign in & Sync
+          </button>
+        </form>
+      </section>
+
+      <!-- Authenticated Workspace -->
+      <section id="main-view" style="display: none">
+        <!-- Seller Account Selector -->
+        <div class="account-bar">
+          <label for="seller-account-select">Active Seller Store</label>
+          <select id="seller-account-select">
+            <option value="">All / Unassigned</option>
+          </select>
+        </div>
+
+        <!-- Tabs -->
+        <div class="tabs">
+          <button class="tab active" data-tab="reuse">Reuse by ID</button>
+          <button class="tab" data-tab="capture">Capture & Save</button>
+          <button class="tab" data-tab="log">Log Listing</button>
+        </div>
+
+        <div id="status-banner" class="alert" style="display: none"></div>
+
+        <!-- TAB 1: Reuse Template by ID -->
+        <div id="tab-reuse" class="tab-panel active">
+          <div class="card">
+            <label class="field">
+              <span>Enter Template ID (2nd time autofill)</span>
+              <div class="inline-row">
+                <input
+                  id="lookup-id-input"
+                  type="text"
+                  class="mono uppercase"
+                  placeholder="TPL-7K9M2X"
+                />
+                <button id="btn-apply-by-id" class="btn primary">
+                  Autofill
+                </button>
+              </div>
+            </label>
+          </div>
+
+          <div class="section-head">
+            <span>Saved Templates in DB</span>
+            <button id="btn-refresh-templates" class="link-btn">Refresh</button>
+          </div>
+          <input
+            id="template-search"
+            type="text"
+            class="search-input"
+            placeholder="Filter saved templates by ID, name, or brand..."
+          />
+          <div id="templates-list" class="templates-list">
+            <div class="empty">Loading templates...</div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Capture & Save Template -->
+        <div id="tab-capture" class="tab-panel">
+          <div class="card stack">
+            <p class="hint">
+              Open a Flipkart Seller Hub listing form, fill it once, then scan all visible inputs, dropdowns, textareas, and category attributes.
+            </p>
+            <button id="btn-scan-page" class="btn secondary full">
+              1. Scan Active Page Form
+            </button>
+          </div>
+
+          <div id="capture-preview" class="card stack" style="display: none">
+            <div class="preview-stats">
+              <strong id="capture-count">0 fields captured</strong>
+              <span id="capture-category" class="badge">Ready</span>
+            </div>
+
+            <div id="capture-fields-mini" class="mini-fields"></div>
+
+            <label class="field">
+              <span>Template Name *</span>
+              <input
+                id="save-tpl-name"
+                type="text"
+                placeholder="e.g. Men Cotton Polo Standard"
+              />
+            </label>
+            <label class="field">
+              <span>Custom Template ID (optional)</span>
+              <input
+                id="save-tpl-code"
+                type="text"
+                class="mono uppercase"
+                placeholder="Auto-generate TPL-XXXXXX"
+              />
+            </label>
+            <button id="btn-save-template" class="btn primary full">
+              2. Save Template to Online DB
+            </button>
+          </div>
+
+          <div id="saved-result" class="card success-box" style="display: none">
+            <div class="hint">Saved! Use this Template ID next time:</div>
+            <div class="inline-row" style="margin-top: 6px">
+              <code id="saved-tpl-code" class="code-pill">TPL-XXXXXX</code>
+              <button id="btn-copy-saved-code" class="btn secondary">Copy ID</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Log Listing to DB -->
+        <div id="tab-log" class="tab-panel">
+          <form id="log-listing-form" class="card stack">
+            <div class="inline-between">
+              <span class="subhead">Record Listed / Draft Item</span>
+              <button type="button" id="btn-prefill-log" class="link-btn">
+                Read from Page
+              </button>
+            </div>
+            <label class="field">
+              <span>Product Title *</span>
+              <input id="log-title" type="text" required placeholder="Product title" />
+            </label>
+            <div class="grid-2">
+              <label class="field">
+                <span>SKU</span>
+                <input id="log-sku" type="text" class="mono" placeholder="SKU-001" />
+              </label>
+              <label class="field">
+                <span>Flipkart FSN / ID</span>
+                <input id="log-fsn" type="text" class="mono" placeholder="FSN / Listing ID" />
+              </label>
+            </div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Template ID Used</span>
+                <input
+                  id="log-tpl-code"
+                  type="text"
+                  class="mono uppercase"
+                  placeholder="TPL-..."
+                />
+              </label>
+              <label class="field">
+                <span>Status</span>
+                <select id="log-status">
+                  <option value="listed">Listed</option>
+                  <option value="qc_pending">QC Pending</option>
+                  <option value="draft">Draft</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid-3">
+              <label class="field">
+                <span>MRP</span>
+                <input id="log-mrp" type="number" placeholder="999" />
+              </label>
+              <label class="field">
+                <span>Price</span>
+                <input id="log-price" type="number" placeholder="499" />
+              </label>
+              <label class="field">
+                <span>Stock</span>
+                <input id="log-stock" type="number" placeholder="50" />
+              </label>
+            </div>
+            <button type="submit" id="btn-submit-log" class="btn primary full">
+              Save to Listed Items View
+            </button>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
